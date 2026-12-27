@@ -5,7 +5,8 @@ Steps (doc/language.md, "What the generator derives"):
 1. execution order: assignments are sorted by dependency; a cycle is an error;
 2. index analysis: each index letter gets its index space from where it is
    used; letters not on the left-hand side are summed at the smallest
-   subexpression containing all their uses (distributed over + and -);
+   subexpression containing all their uses, term by term in + and -; a single
+   use inside a power, function or divisor is an error, as it is ambiguous;
 3. expansion: one scalar expression per value of the free indices, with the
    constants as names such as Kappa_0_1 (zero entries drop out here);
 4. discretisation, 2nd order, applied directly to expressions so inlined names
@@ -28,7 +29,7 @@ import numpy as np
 import sympy as sp
 import pystencils as ps
 
-from .parse import Bin, Call, Neg, Num, ParseError, Ref, Sum
+from .parse import FUNCTIONS, Bin, Call, Neg, Num, ParseError, Ref, Sum
 
 IDX = sp.symbols("idx_0:3")       # 1/dx, 1/dy, 1/dz
 IDX2 = sp.symbols("idx2_0:3")     # 1/dx^2, ...
@@ -65,49 +66,48 @@ def letters(node):
     return {i for r in refs(node) for i in r.indices if isinstance(i, str)}
 
 
-def replace(node, target, new):
-    """Copy of the tree with the node `target` (by identity) replaced."""
-    if node is target:
-        return new
-    r = lambda c: replace(c, target, new)
+def with_children(node, change):
+    """Copy of the node with change(child) in place of each child."""
     if isinstance(node, Bin):
-        return Bin(node.op, r(node.a), r(node.b))
+        return Bin(node.op, change(node.a), change(node.b))
     if isinstance(node, Neg):
-        return Neg(r(node.arg))
+        return Neg(change(node.arg))
     if isinstance(node, Sum):
-        return Sum(node.index, node.n, r(node.arg))
+        return Sum(node.index, node.n, change(node.arg))
     if isinstance(node, Call):
-        return Call(node.name, tuple(r(a) for a in node.args))
+        return Call(node.name, tuple(change(a) for a in node.args))
     return node
 
 
-def paths_to(node, letter, path=()):
-    path = path + (node,)
-    if isinstance(node, Ref) and letter in node.indices:
-        yield path
-    for c in children(node):
-        yield from paths_to(c, letter, path)
+def nonlinear(node, letter):
+    """What makes a sum over the letter inside the node differ from one outside, if anything."""
+    if isinstance(node, Call) and node.name in FUNCTIONS:
+        return node.name
+    if isinstance(node, Bin) and node.op == "^":
+        return "a power"
+    if isinstance(node, Bin) and node.op == "/" and letter in letters(node.b):
+        return "a divisor"
+    return None
 
 
-def insert_sum(node, letter, n):
-    if isinstance(node, Bin) and node.op in "+-":
-        a = insert_sum(node.a, letter, n) if letter in letters(node.a) else node.a
-        b = insert_sum(node.b, letter, n) if letter in letters(node.b) else node.b
-        return Bin(node.op, a, b)
-    if isinstance(node, Neg):
-        return Neg(insert_sum(node.arg, letter, n))
-    return Sum(letter, n, node)
+def insert_sum(node, letter, n, inside=None):
+    """Sum over the letter around the smallest part with all its uses, in each term of + and -."""
+    if letter not in letters(node):
+        return node
+    if isinstance(node, Ref):
+        if inside and node.indices.count(letter) == 1:
+            raise ParseError(f"index {letter} is used only once inside {inside}, so it is not clear what is summed; "
+                             'see "Indices" in doc/language.md')
+        return Sum(letter, n, node)
+    if isinstance(node, Bin) and node.op not in "+-" and letter in letters(node.a) & letters(node.b):
+        return Sum(letter, n, node)
+    inside = nonlinear(node, letter) or inside
+    return with_children(node, lambda child: insert_sum(child, letter, n, inside))
 
 
 def add_sums(rhs, free, spaces, sizes):
     for letter in sorted(letters(rhs) - set(free)):
-        paths = list(paths_to(rhs, letter))
-        k = 0
-        while all(len(p) > k and p[k] is paths[0][k] for p in paths):
-            k += 1
-        scope = paths[0][k - 1]
-        new = insert_sum(scope, letter, sizes[spaces[letter]])
-        rhs = replace(rhs, scope, new)
+        rhs = insert_sum(rhs, letter, sizes[spaces[letter]])
     return rhs
 
 
@@ -262,7 +262,10 @@ class Lowering:
             if missing:
                 raise ParseError(f"{where}: cannot infer the index space of {missing}")
             self.spaces[e.target] = tuple(ls[i] for i in e.indices)
-        self.rhs[(e.target, e.ddt)] = add_sums(e.rhs, e.indices, ls, self.sizes)
+        try:
+            self.rhs[(e.target, e.ddt)] = add_sums(e.rhs, e.indices, ls, self.sizes)
+        except ParseError as error:
+            raise ParseError(f"{where}: {error}")
 
     def _field(self, name, spaces):
         if name in self.ps_fields:

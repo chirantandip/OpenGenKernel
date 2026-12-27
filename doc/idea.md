@@ -1,0 +1,117 @@
+# The idea
+
+A finite-difference solver for a partial differential equation is mostly the
+same program every time: fields on a grid, halos, a time loop, files. What
+differs is a few lines of mathematics. Yet those lines are the ones that get
+written by hand as long kernels full of neighbour indices, where a wrong sign
+is hard to see.
+
+OpenGenKernel lets you write only the mathematics, in the notation used on
+paper, and generates the kernels from it:
+
+```
+mu[i]     = 2 * WellHeight * c[i] * (1 - c[i]) * (1 - 2*c[i]) - Kappa[i,j] * LAPLACIAN(c[j]);
+DDT(c[i]) = DIV(Mobility[i,j] * GRAD(mu[j]));
+```
+
+The number of components appears nowhere in these lines. The same two
+equations serve 2 components or 10.
+
+## Three principles
+
+**1. One file describes a run.** A `.code` file has the equations, the values
+of the constants and the settings: mesh, time loop, initial condition, device
+and paths. The program `main` runs any such file, so a new equation needs no
+new C++. [language.md](language.md) describes the file.
+
+**2. The equations say what, not how.** There are no loops, neighbour indices
+or memory layouts in a `.code` file, and the order of the equations does not
+matter. The generator derives all of that.
+
+**3. The generated code belongs to you.** Every language like this one ends
+somewhere, and a real problem often needs one thing more: a source term that
+depends on time, a special wall, an extra output. So the generator also writes
+a small C++ program for your solver only, in which its constants, fields and
+kernel launches are spelled out. You continue from there in ordinary C++. This
+is the reason for generating a program at all, and not only kernels.
+
+## From equations to a run
+
+```
+ file.code
+    |
+    |-- equations --> pyOGK (Python, pystencils) --> cache folder
+    |                                                  kernel.cl            the kernels
+    |                                                  main.hpp/.tpp/.cpp   a program to edit
+    |                                                       |
+    |-- constants --------------------------------------+   |
+    |-- settings ---------------------------------+     |   |
+                                                  v     v   v
+                                                  main (C++, OpenCL) --> data folder
+```
+
+1. `main` splits the file into equations, constants and settings.
+2. If the cache folder does not fit the equations, `main` starts `pyOGK`. It
+   parses the equations, writes out the sums over indices, replaces derivatives
+   by finite differences, and lets pystencils simplify the result and print it
+   as C. That becomes OpenCL.
+3. OpenCL compiles the kernels for the device, with the constants as numbers in
+   the source.
+4. `main` runs the time loop.
+
+Python is needed only in step 2. The kernels are generated again only if the
+equations, a size such as the number of components, or the set of constants that
+are zero changes. Another value, mesh, time step or device uses the same
+`kernel.cl`.
+
+## Design
+
+**Few kernels, plain fields.** Each stored field and each time derivative gets
+one kernel. A field is one buffer, with the components of a point next to each
+other and a halo around the grid. The halo is filled before a kernel reads
+neighbours, so the kernels know nothing about boundary conditions.
+
+**Parts that can be exchanged.** Each kind of choice has one type in C++, and
+its options are listed by name in a table:
+
+| Choice | Type | Options now |
+|---|---|---|
+| time integration | `integrator_t` | `euler`, `rk2`, `rk4` |
+| boundary condition | `boundary_t` | `periodic`, `no_flux` |
+| initial condition | `initfield_t` | `noise`, or a saved field |
+| output | `data_format_t` | `vti`, `png` |
+| compression | `compressor_t` | `gzip`, `lz4`, `lzma` |
+| device | `device_t` | `gpu`, `cpu`, `any` |
+
+A new option is one function and one line in its table. From then on a `.code`
+file can use its name.
+
+**One number type.** The host, the device memory and the kernels all use
+`real_t`: `float` by default, or `double` with the other CMake preset.
+
+**Use what exists.** pystencils does the symbolic work and the common
+subexpressions, OpenCL compiles for the device, and ParaView reads the output.
+The project itself stays small enough to read.
+
+| Folder | Content |
+|---|---|
+| `pyOGK/` | the generator, a Python module |
+| `inc/`, `src/` | the C++ library, namespace `ogk`, and `main.cpp` |
+| `examples/` | complete `.code` files |
+
+## Limits
+
+These follow from the simple design:
+
+- a uniform, rectangular grid in 1D, 2D or 3D
+- second-order finite differences
+- explicit time integration, so the largest stable time step shrinks with the
+  spacing: like its square for diffusion, and like its fourth power for
+  Cahn-Hilliard
+- one device
+- no implicit solves, so no equation without a time derivative that has to be
+  solved for its field, such as the pressure in incompressible flow
+
+In the language, the coordinates, the time and space-dependent constants are not
+available yet. Deriving the equations from a free energy is planned; the keyword
+`FUNCTIONAL` is reserved for it.
