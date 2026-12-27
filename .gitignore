@@ -1,3 +1,6 @@
 __pycache__/
 /build/
 /test/
+/examples/*/build/
+/examples/*/main
+/examples/*/kernel.exe

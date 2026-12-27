@@ -11,6 +11,13 @@ DDT(c[i]) = DIV(Mobility[i,j] * GRAD(mu[j]));
 ```
 
 `examples/` has two complete files: `ch.code` (Cahn-Hilliard) and `ac.code` (Allen-Cahn).
+The folders `examples/ch/` and `examples/ac/` have the C++ programs generated from them.
+
+| Document | Content |
+|---|---|
+| [doc/idea.md](doc/idea.md) | what the project is for, and how equations become a run |
+| [doc/language.md](doc/language.md) | everything a `.code` file can contain |
+| [doc/benchmark.md](doc/benchmark.md) | run time and accuracy of euler, rk2 and rk4, in float and double |
 
 ## What it needs
 

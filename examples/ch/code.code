@@ -1,0 +1,71 @@
+// Multicomponent Cahn-Hilliard: spinodal decomposition of a uniform mixture.
+
+SOLVER cahn_hilliard;
+
+# declarations
+
+SCALAR_t  NumComps;                 // number of components
+SCALAR_t  WellHeight;               // double-well height
+
+INDEX_t   comp(NumComps);           // component index space
+
+TENSOR_t  Kappa[comp, comp];        // gradient-energy coefficients (symmetric)
+TENSOR_t  Mobility[comp, comp];     // mobility
+
+NDFIELD_t c[comp](SUM_TO_ONE);      // concentrations, they sum to 1
+NDFIELD_t mu[comp];                 // chemical potentials; declared, so stored and saved
+
+# equations
+
+// Free energy density this solver is derived from (for reference):
+//   f = WellHeight * c[i]^2 * (1 - c[i])^2 + 0.5 * Kappa[i,j] * GRAD(c[i]) DOT GRAD(c[j])
+// mu[i], the variational derivative of f by c[i], is written out term by term below.
+
+SOLVERLOOP
+{
+bulk[i]     = 2 * WellHeight * c[i] * (1 - c[i]) * (1 - 2*c[i]);
+gradient[i] = -Kappa[i,j] * LAPLACIAN(c[j]);
+
+mu[i]       = bulk[i] + gradient[i];
+
+DDT(c[i])   = DIV(Mobility[i,j] * GRAD(mu[j]));
+}
+
+# values of the constants
+
+ASSIGN NumComps   = 4;
+ASSIGN WellHeight = 1.0;
+ASSIGN Kappa      = [[1.0, 0.5, 0.5, 0.5],
+                     [0.5, 1.0, 0.5, 0.5],
+                     [0.5, 0.5, 1.0, 0.5],
+                     [0.5, 0.5, 0.5, 1.0]];
+ASSIGN Mobility   = IDENTITY(NumComps);
+
+# mesh
+
+MESH_CELLS      = {128, 128, 1};    // an axis with 1 cell is switched off
+MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {128, 128, 1};
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, no_flux
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = euler;      // euler, rk2, rk4
+SOLVERLOOP_DT         = 0.01;
+SOLVERLOOP_NSTEPS     = 20000;
+SOLVERLOOP_NSAVE      = 4000;       // steps between saving every declared field
+SOLVERLOOP_NCHECK     = 4000;       // steps between printing mean, min and max
+
+# initial condition
+
+INITFIELD c = noise(0.25, 0.05, 1);      // mean (or one per component: {..., ...}), amplitude, seed
+// To continue a run instead, from a saved step or from a file:
+// INITFIELD c = SOLVERLOOP_STEP:4000;
+// INITFIELD c = ../output/ch/data/c_4000.vti;
+
+# device and paths
+
+DEVICE_TYPE = any;                       // gpu, cpu, any
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/ch/data;         // saved fields: c_4000.vti
+CACHE_PATH  = ../output/ch/cache;        // kernels, and a program for this solver only that you can edit
