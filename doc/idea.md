@@ -35,6 +35,35 @@ a small C++ program for your solver only, in which its constants, fields and
 kernel launches are spelled out. You continue from there in ordinary C++. This
 is the reason for generating a program at all, and not only kernels.
 
+## The gap it fills
+
+Generating solvers from equations is not new, and each part of this idea exists
+in good tools:
+
+- [Devito](https://www.devitoproject.org/) and
+  [pystencils](https://pypi.org/project/pystencils/) turn symbolic equations
+  into fast finite-difference code. The equations are written in a Python
+  program, and sums over components are written out there.
+- [OpenSBLI](https://github.com/opensbli/opensbli) expands equations in Einstein
+  notation, for compressible flow, and generates code for the OPS library.
+- [UFL](https://docs.fenicsproject.org/ufl/main/), the language of FEniCS and
+  Firedrake, has index notation for finite elements.
+
+OpenGenKernel brings these parts together for finite differences, in a small
+form:
+
+- **Index notation for coupled fields.** `Kappa[i,j] * LAPLACIAN(c[j])` sums over
+  components and applies a derivative in one expression, for any PDE that fits
+  the language.
+- **A text file instead of a program.** Equations, constants and settings are in
+  one file, and changing any of them needs no Python or C++.
+- **A result to continue from.** What comes out is a short C++ and OpenCL program
+  for one solver, made to be read and edited.
+
+It does not compete on speed. Larger tools optimise across grid points and time
+steps, and run on many devices; OpenGenKernel generates straightforward kernels
+and leaves the rest to pystencils and the OpenCL compiler.
+
 ## From equations to a run
 
 ```
