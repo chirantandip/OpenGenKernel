@@ -1,0 +1,17 @@
+{
+    "version": 3,
+    "configurePresets": [
+        {
+            "name": "both",
+            "hidden": true,
+            "binaryDir": "${sourceDir}/../output/build/${presetName}",
+            "cacheVariables": { "REAL": "${presetName}" }
+        },
+        { "name": "float",  "inherits": "both", "description": "computes in float" },
+        { "name": "double", "inherits": "both", "description": "computes in double" }
+    ],
+    "buildPresets": [
+        { "name": "float",  "configurePreset": "float",  "jobs": 4 },
+        { "name": "double", "configurePreset": "double", "jobs": 4 }
+    ]
+}

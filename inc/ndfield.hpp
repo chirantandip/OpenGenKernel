@@ -1,0 +1,87 @@
+// ndfield.hpp: fields in host and device memory, and their arithmetic.
+#pragma once
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "backend.hpp"
+#include "grid.hpp"
+
+namespace ogk {
+
+// ---- in host memory
+
+class ndarray_t
+{
+public:
+    const layout_t      layout;
+    std::vector<real_t> values;        // every element, halo included
+
+    explicit ndarray_t(const layout_t& l) : layout(l), values(l.size()), frame_(l.frame()) {}
+
+    real_t& operator()(const index3_t& point, int component) { return values[index(point, component)]; }
+    real_t  operator()(const index3_t& point, int component) const { return values[index(point, component)]; }
+
+private:
+    frame_t frame_;
+
+    size_t index(const index3_t& point, int component) const
+    {
+        return static_cast<size_t>(frame_.offset(point, component));
+    }
+};
+
+real_t largest_magnitude(const ndarray_t& array);        // throws if a value is not finite
+
+// ---- in device memory
+//
+// A new field starts at zero.
+
+class ndfield_t
+{
+public:
+    const std::string name;
+    const layout_t    layout;
+    const bool        sum_to_one;      // the components add up to 1 at every point
+    backend_t&        backend;
+
+    ndfield_t(std::string n, const layout_t& l, bool sums_to_one, backend_t& b);
+
+    void      upload(const ndarray_t& from) { backend.memory->upload(from.values, *buffer_); }
+    ndarray_t download() const;
+
+    view_t view() const { return {buffer_.get(), layout.frame()}; }
+
+    // The field seen with `origin` as its point {0, 0, 0}.
+    view_t view_from(const index3_t& origin) const { return {buffer_.get(), layout.frame().moved_to(origin)}; }
+
+private:
+    std::unique_ptr<buffer_t> buffer_;
+};
+
+ndfield_t zeros_like(const ndfield_t& field);
+
+// ---- arithmetic, run on the device
+//
+//   value += dt * rate;
+
+struct scaled_field_t
+{
+    real_t           factor;
+    const ndfield_t& field;
+};
+
+inline scaled_field_t operator*(real_t factor, const ndfield_t& field) { return {factor, field}; }
+
+ndfield_t& operator+=(ndfield_t& y, const scaled_field_t& x);
+
+void fill(ndfield_t& field, real_t value);
+void copy(const ndfield_t& from, ndfield_t& to);
+
+// Copy a block of `range` points between two places, in one field or in two of
+// the same component count.
+void copy(const ndfield_t& from, const index3_t& from_point, ndfield_t& to, const index3_t& to_point,
+          const index3_t& range);
+
+}  // namespace ogk

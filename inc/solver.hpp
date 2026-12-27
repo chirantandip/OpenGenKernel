@@ -1,0 +1,73 @@
+// solver.hpp: solver_t, the fields of a set of equations and their rates of
+// change. Advancing them in time is an integrator's job.
+//
+// Two kinds of solver are built on it: generic_solver_t, for any kernel.cl, and
+// the class in the main.hpp of a cache folder, for one set of equations.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "backend.hpp"
+#include "boundary.hpp"
+#include "grid.hpp"
+#include "ndfield.hpp"
+
+namespace ogk {
+
+// A field and the right-hand side of its DDT equation.
+struct evolved_t
+{
+    ndfield_t& value;
+    ndfield_t& rate;
+};
+
+class solver_t
+{
+public:
+    const long   id;        // never reused, unlike an address
+    const mesh_t mesh;
+
+    virtual ~solver_t() = default;
+    solver_t(const solver_t&) = delete;
+
+    // Compute every stored field and every rate from the current values.
+    virtual void compute_rates() = 0;
+
+    const std::vector<evolved_t>& evolved() const { return evolved_; }
+    std::vector<const ndfield_t*> declared() const;        // all fields but the rates
+
+    // The field an initial state can be given to: one that no kernel computes.
+    ndfield_t& input(const std::string& name) const;
+
+protected:
+    // halo: points that the kernels read beyond their own.
+    solver_t(kernels_t kernels, long halo, const mesh_t& mesh, backend_t& backend, const boundaries_t& boundaries);
+
+    // ---- for the constructor: create the fields and say what they are
+
+    ndfield_t make_field(const std::string& name, int components, bool sum_to_one = false);
+
+    void evolves(ndfield_t& value, ndfield_t& rate) { evolved_.push_back({value, rate}); }
+    void stores(ndfield_t& field) { stored_.push_back(&field); }        // computed by a kernel
+    void given(ndfield_t& field) { given_.push_back(&field); }          // never changes
+
+    // ---- for compute_rates
+
+    void fill_halo(ndfield_t& field) { ogk::fill_halo(field, boundaries_); }        // before a kernel reads neighbours
+    void launch(const std::string& kernel, ndfield_t& output, const std::vector<const ndfield_t*>& inputs);
+
+private:
+    const kernels_t         kernels_;
+    const long              halo_;
+    backend_t&              backend_;
+    const boundaries_t      boundaries_;
+    std::vector<evolved_t>  evolved_;
+    std::vector<ndfield_t*> stored_;
+    std::vector<ndfield_t*> given_;
+};
+
+// The largest rate of any evolved field, computed from the current values.
+real_t largest_rate(solver_t& solver);
+
+}  // namespace ogk

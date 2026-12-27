@@ -1,0 +1,38 @@
+// $solver: the constants, fields and equations of this solver.
+#pragma once
+
+#include <filesystem>
+
+#include "backend.hpp"
+#include "boundary.hpp"
+#include "code.hpp"
+#include "constants.hpp"
+#include "grid.hpp"
+#include "ndfield.hpp"
+#include "solver.hpp"
+
+using namespace ogk;        // the library
+
+// The folder with code.code, kernel.cl and kernel.exe.
+inline const std::filesystem::path cache_path = "$cache_path";
+
+struct constants_t
+{
+$constant_members
+};
+
+constants_t read_constants(const settings_t& assigned);        // from the ASSIGN statements
+values_t    values_of(const constants_t& constants);           // the same values by name, for the kernels
+
+class ${solver}_t : public solver_t
+{
+public:
+$field_members
+
+    ${solver}_t(const constants_t& constants, const mesh_t& mesh, backend_t& backend, const boundaries_t& boundaries);
+
+    // The right-hand sides of all DDT equations. The kernels are in kernel.cl.
+    void compute_rates() override;
+};
+
+#include "main.tpp"

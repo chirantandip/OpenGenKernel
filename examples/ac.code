@@ -1,0 +1,77 @@
+// Multiphase Allen-Cahn: the phase with the lowest bulk energy takes over.
+
+SOLVER allen_cahn_multiphase;
+
+# declarations
+
+SCALAR_t  NumPhases;                    // number of phases
+
+INDEX_t   phase(NumPhases);             // phase index space
+
+TENSOR_t  Kappa[phase, phase];          // gradient-energy coefficients (symmetric, zero diagonal)
+TENSOR_t  WellHeight[phase, phase];     // pairwise double-well heights (symmetric, zero diagonal)
+TENSOR_t  BulkEnergy[phase];            // bulk free-energy density of each pure phase
+TENSOR_t  Mobility[phase, phase];       // phase-field mobility
+
+NDFIELD_t phi[phase](SUM_TO_ONE);       // phase fractions, they sum to 1
+
+# equations
+
+// Free energy density this solver is derived from (for reference):
+//   f = -0.5 * Kappa[a,b] * GRAD(phi[a]) DOT GRAD(phi[b])
+//     + 0.5 * WellHeight[a,b] * phi[a]^2 * phi[b]^2 + BulkEnergy[a] * h(phi[a]),
+//   h(phi) = phi^2 * (3 - 2*phi)
+// mu[a], the variational derivative of f by phi[a], is written out term by term below.
+
+SOLVERLOOP
+{
+gradient[a] = Kappa[a,b] * LAPLACIAN(phi[b]);
+well[a]     = 2 * WellHeight[a,b] * phi[a] * phi[b]^2;
+drive[a]    = 6 * BulkEnergy[a] * phi[a] * (1 - phi[a]);
+
+mu[a]       = gradient[a] + well[a] + drive[a];
+
+DDT(phi[a]) = -Mobility[a,b] * mu[b];
+}
+
+# values of the constants
+
+ASSIGN NumPhases  = 3;
+ASSIGN Kappa      = [[0.0, 1.0, 1.0],
+                     [1.0, 0.0, 1.0],
+                     [1.0, 1.0, 0.0]];
+ASSIGN WellHeight = [[0.0, 1.0, 1.0],
+                     [1.0, 0.0, 1.0],
+                     [1.0, 1.0, 0.0]];
+ASSIGN BulkEnergy = [0.0, -0.05, 0.05];
+ASSIGN Mobility   = IDENTITY(NumPhases);
+
+# mesh
+
+MESH_CELLS      = {128, 128, 1};    // an axis with 1 cell is switched off
+MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {128, 128, 1};
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, no_flux
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = euler;      // euler, rk2, rk4
+SOLVERLOOP_DT         = 0.05;
+SOLVERLOOP_NSTEPS     = 4000;
+SOLVERLOOP_NSAVE      = 1000;       // steps between saving every declared field
+SOLVERLOOP_NCHECK     = 100;        // steps between printing mean, min and max
+SOLVERLOOP_STEADY     = 1e-5;       // stop at a check where no rate is larger
+
+# initial condition
+
+INITFIELD phi = noise(0.3333333333333333, 0.05, 1);      // mean (or one per component: {..., ...}), amplitude, seed
+// To continue a run instead, from a saved step or from a file:
+// INITFIELD phi = SOLVERLOOP_STEP:1000;
+// INITFIELD phi = ../output/ac/data/phi_1000.vti;
+
+# device and paths
+
+DEVICE_TYPE = any;                       // gpu, cpu, any
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/ac/data;         // saved fields: phi_1000.vti
+CACHE_PATH  = ../output/ac/cache;        // kernels, and a program for this solver only that you can edit
