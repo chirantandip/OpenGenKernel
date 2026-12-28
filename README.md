@@ -1,6 +1,12 @@
 # OpenGenKernel
 OpenCL C++ Finite-Difference PDE Kernel Generator (made with AI)
 
+![Six simulations of crystals with different surface energy anisotropies](doc/chaniso.gif)
+
+The equations of `examples/chaniso.code` with other values of the constants. From left to right,
+the surface energy is two-fold, cubic and hexagonal. Top: round seeds, where each color has its own
+crystal orientation. Bottom: a mixture of four components that separates.
+
 Write a partial differential equation in Einstein notation in a plain `.code`
 file, and run it on a GPU or CPU. [pystencils](https://pypi.org/project/pystencils/)
 turns the equations into OpenCL kernels, and one C++ program runs any `.code` file.
