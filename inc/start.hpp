@@ -1,6 +1,7 @@
 // start.hpp: the state a run starts from.
 //
 //   INITFIELD c = noise(0.25, 0.05, 1);            a state from the table below
+//   INITFIELD c = sphere(1, 0, 40, 2.8);           another one
 //   INITFIELD c = SOLVERLOOP_STEP:4000;            continue from a .vti file in DATA_PATH
 //   INITFIELD c = ../output/ch/data/c_4000.vti;    continue from a file
 #pragma once
@@ -29,6 +30,16 @@ using initfield_t = std::function<std::optional<progress_t>(ndfield_t& field, co
 // noise of each point sums to zero.
 initfield_t from_noise(const std::vector<real_t>& means, real_t amplitude, unsigned long seed);
 
+// inside[component] in a sphere around the middle of the mesh, outside[component] around it, and
+// (1 - tanh((r - radius) / width)) / 2 as the part of the inside between them. One value stands
+// for all components.
+initfield_t from_sphere(const std::vector<real_t>& inside, const std::vector<real_t>& outside, real_t radius,
+                        real_t width);
+
+// Component 0 is 1 everywhere except in `count` round nuclei, which do not touch. The nuclei take
+// turns to be component 1, 2, ... up to the last. Their profile is the one of from_sphere.
+initfield_t from_nuclei(int count, real_t radius, real_t width, unsigned long seed);
+
 initfield_t from_file(const std::filesystem::path& path);
 
 // ---- from a .code file
@@ -36,7 +47,9 @@ initfield_t from_file(const std::filesystem::path& path);
 // Makes a state from the arguments in the file.
 using initfield_maker_t = std::function<initfield_t(const std::vector<std::string>& arguments)>;
 
-extern options_t<initfield_maker_t> initfield_states;        // noise(mean or {mean, ...}, amplitude, seed)
+// noise(mean, amplitude, seed), sphere(inside, outside, radius, width), nuclei(count, radius, width,
+// seed); a mean, inside or outside can be {a, b, ...}
+extern options_t<initfield_maker_t> initfield_states;
 
 // Sets the fields that no kernel computes; those without an INITFIELD are
 // zero. Returns the step and time the run starts at.

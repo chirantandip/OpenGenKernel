@@ -1,0 +1,132 @@
+// Allen-Cahn with many phases and many anisotropies: precipitates grow in a matrix and use up its solute.
+//
+// Phase 0 is the matrix. Each precipitate phase has its own surface energy anisotropy and crystal orientation. The
+// precipitates grow until the solute is nearly used up; then large ones grow while small ones dissolve.
+// Phase fields with an anisotropic surface energy:
+//   R. Kobayashi, Physica D 63 (1993) 410, https://doi.org/10.1016/0167-2789(93)90120-P
+//   S. Torabi et al., Proc. R. Soc. A 465 (2009) 1337, https://doi.org/10.1098/rspa.2008.0385
+
+SOLVER allen_cahn_aniso;
+
+# declarations
+
+SCALAR_t  NumPhases;                        // number of phases, with the matrix
+SCALAR_t  WellHeight;                       // double-well height
+SCALAR_t  Drive;                            // how strongly the solute drives the growth
+SCALAR_t  Mobility;                         // mobility of the phases
+SCALAR_t  Diffusivity;                      // diffusion coefficient of the solute
+SCALAR_t  SmallGradient;                    // keeps the normal finite where there is no surface
+
+INDEX_t   phase(NumPhases);                 // phase index space
+
+TENSOR_t  Solute[phase];                    // solute that a phase takes up, more than the matrix
+TENSOR_t  Kappa[phase];                     // gradient-energy coefficient; 0 for the matrix, whose surfaces are
+                                            //   those of the precipitates
+TENSOR_t  TwoFold[phase];                   // strengths of the anisotropies of each phase
+TENSOR_t  Cubic[phase];
+TENSOR_t  Hexagonal[phase];
+TENSOR_t  Rotation[phase, space, space];    // turns the crystal axes X, Y, Z of each phase
+
+NDFIELD_t phi[phase](SUM_TO_ONE);           // phase fractions, they sum to 1
+NDFIELD_t mu[phase];                        // variational derivatives; declared, so stored and saved
+NDFIELD_t u;                                // solute in the matrix, 0 in equilibrium with a flat precipitate
+
+# equations
+
+// Free energy density this solver is derived from (for reference), with h(phi) = POW(phi, 2) * (3 - 2*phi):
+//   f = WellHeight * POW(phi[i], 2) * POW(1 - phi[i], 2)
+//     + 0.5 * Kappa[i] * POW(a[i], 2) * DOT(GRAD(phi[i]), GRAD(phi[i])) + 0.5 * Drive * POW(u, 2)
+// The total amount of solute, the sum of u + Solute[i] * h(phi[i]) over the mesh, stays the same.
+//
+// i, j are phases; k, l are the axes x, y, z.
+
+SOLVERLOOP
+{
+// unit normal of the surface of phase i, and the same in the crystal axes, which are the columns of Rotation
+slope[i,k]  = DIFF(phi[i], k);
+ncap[i,k]   = slope[i,k] / SQRT(slope[i,l] * slope[i,l] + SmallGradient);
+mcap[i,k]   = Rotation[i,l,k] * ncap[i,l];
+
+// anisotropy functions of mcap = (X, Y, Z), as in chaniso.code
+X[i]        = mcap[i,x];
+Y[i]        = mcap[i,y];
+Z[i]        = mcap[i,z];
+a[i]        = 1 + TwoFold[i]   * (2 * POW(X[i], 2) - 1)
+                + Cubic[i]     * (4 * (POW(X[i], 4) + POW(Y[i], 4) + POW(Z[i], 4)) - 3)
+                + Hexagonal[i] * (POW(X[i], 6) - 15 * POW(X[i], 4) * POW(Y[i], 2)
+                                + 15 * POW(X[i], 2) * POW(Y[i], 4) - POW(Y[i], 6));
+
+// the part of the variational derivative that comes from the dependence of a on the normal
+torque[i]   = DIFF(Kappa[i] * a[i] * DERIVATIVE(a[i], slope[i,k]) * slope[i,l] * slope[i,l], k);
+
+bulk[i]     = 2 * WellHeight * phi[i] * (1 - phi[i]) * (1 - 2*phi[i]);
+gradient[i] = DIV(Kappa[i] * POW(a[i], 2) * GRAD(phi[i]));
+dh[i]       = 6 * phi[i] * (1 - phi[i]);
+
+mu[i]       = bulk[i] - gradient[i] - torque[i] - Drive * Solute[i] * u * dh[i];
+
+// the mean is subtracted here, and not only by SUM_TO_ONE, because the solute needs the same rate
+rate[i]     = -Mobility * (mu[i] - SUM(j, mu[j]) / NumPhases);
+
+DDT(phi[i]) = rate[i];
+DDT(u)      = Diffusivity * LAPLACIAN(u) - Solute[i] * dh[i] * rate[i];
+}
+
+# values of the constants
+
+ASSIGN NumPhases     = 7;
+ASSIGN WellHeight    = 1.0;
+ASSIGN Drive         = 1.0;         // Drive * u must stay below WellHeight / 3, or the matrix is unstable
+ASSIGN Mobility      = 1.0;
+ASSIGN Diffusivity   = 2.0;
+ASSIGN SmallGradient = 1e-6;
+
+// Phase:               0    1     2      3     4      5      6
+//                 matrix  rods  plates  cubic, two signs  hexagonal, two orientations
+// The equations are well-posed only for strengths below 1/3 (two-fold), 1/15 (cubic) and 1/35 (hexagonal).
+ASSIGN Solute        = [0.0, 1.0,  1.0,  1.0,  1.0,  1.0,   1.0];
+ASSIGN Kappa         = [0.0, 3.0,  3.0,  3.0,  3.0,  3.0,   3.0];
+ASSIGN TwoFold       = [0.0, 0.25, -0.25, 0.0, 0.0,  0.0,   0.0];
+ASSIGN Cubic         = [0.0, 0.0,  0.0,  0.05, -0.05, 0.0,  0.0];
+ASSIGN Hexagonal     = [0.0, 0.0,  0.0,  0.0,  0.0,  0.025, 0.025];
+
+// ROTATION_MATRIX(ax, ay, az) turns about x, then y, then z, in degrees.
+ASSIGN Rotation      = [IDENTITY(3), ROTATION_MATRIX(0, 30, 20), ROTATION_MATRIX(0, -40, 60), IDENTITY(3),
+                        ROTATION_MATRIX(30, 0, 30), IDENTITY(3), ROTATION_MATRIX(90, 0, 0)];
+
+# mesh
+
+MESH_CELLS      = {128, 128, 128};  // an axis with 1 cell is switched off
+MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
+
+# kernels
+
+KERNEL_ORDER = 2;                   // order of the finite differences: 2, 4, 6, ...
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = euler;      // euler, rk2, rk4
+SOLVERLOOP_DT         = 0.015;
+SOLVERLOOP_NSTEPS     = 40000;
+SOLVERLOOP_NSAVE      = 5000;       // steps between saving every declared field
+SOLVERLOOP_NCHECK     = 5000;       // steps between printing mean, min and max
+
+# initial condition
+
+INITFIELD phi = nuclei(60, 7, 1.7, 1);  // count, radius, width, seed; the phases 1 to 6 take turns
+INITFIELD u   = noise(0.27, 0, 1);      // the same value everywhere; a nucleus with a radius below about 4.3 dissolves
+
+// To continue a run instead, from a saved step. Every field with a DDT needs its line, or it starts at zero:
+// INITFIELD phi = SOLVERLOOP_STEP:5000;
+// INITFIELD u = SOLVERLOOP_STEP:5000;
+// or from files, such as
+// INITFIELD phi = ../output/acaniso/data/phi_5000.vti;
+
+# device and paths
+
+DEVICE_TYPE = any;                       // gpu, cpu, any
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/acaniso/data;     // saved fields: phi_5000.vti
+CACHE_PATH  = ../output/acaniso/cache;    // kernels, and a program for this solver only that you can edit

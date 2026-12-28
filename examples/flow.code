@@ -1,0 +1,73 @@
+// Navier-Stokes: a disordered flow in 2D, where vortices merge and decay.
+//
+// The flow is almost incompressible. The pressure has its own equation, so no linear system is solved. This is
+// the entropically damped artificial compressibility of
+//   J. R. Clausen, Phys. Rev. E 87 (2013) 013309, https://doi.org/10.1103/PhysRevE.87.013309
+
+SOLVER navier_stokes;
+
+# declarations
+
+SCALAR_t  Viscosity;                // kinematic viscosity
+SCALAR_t  SoundSpeed;               // keep it several times larger than the velocity
+
+NDFIELD_t v[space];                 // velocity
+NDFIELD_t p;                        // pressure divided by the density
+NDFIELD_t vorticity;                // z component of the curl of v; only to look at
+                                    // with reflection, leave out this declaration (doc/language.md, Mesh)
+
+# equations
+
+// k, l are the axes x, y, z.
+
+SOLVERLOOP
+{
+vorticity    = DIFF(v[y], x) - DIFF(v[x], y);
+
+// the mean of v . grad(v) and div(v v), which are the same for an incompressible flow; the mean is more stable
+advection[k] = 0.5 * (v[l] * DIFF(v[k], l) + DIFF(v[l] * v[k], l));
+
+DDT(v[k])    = -advection[k] - DIFF(p, k) + Viscosity * LAPLACIAN(v[k]);
+
+DDT(p)       = -v[k] * DIFF(p, k) - POW(SoundSpeed, 2) * DIFF(v[k], k) + Viscosity * LAPLACIAN(p);
+}
+
+# values of the constants
+
+ASSIGN Viscosity  = 0.01;          // much smaller values need a finer mesh
+ASSIGN SoundSpeed = 3.0;
+
+# mesh
+
+MESH_CELLS      = {256, 256, 1};    // an axis with 1 cell is switched off
+MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {256, 256, 1};
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
+
+# kernels
+
+KERNEL_ORDER = 2;                   // order of the finite differences: 2, 4, 6, ...
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = rk4;        // euler, rk2, rk4
+SOLVERLOOP_DT         = 0.1;
+SOLVERLOOP_NSTEPS     = 20000;
+SOLVERLOOP_NSAVE      = 4000;       // steps between saving every declared field
+SOLVERLOOP_NCHECK     = 4000;       // steps between printing mean, min and max
+
+# initial condition
+
+INITFIELD v = noise({0, 0, 0}, 0.5, 1);        // mean velocity along x, y, z, amplitude, seed; p starts at 0
+// To continue a run instead, from a saved step. Every field with a DDT needs its line, or it starts at zero:
+// INITFIELD v = SOLVERLOOP_STEP:4000;
+// INITFIELD p = SOLVERLOOP_STEP:4000;
+// or from files, such as
+// INITFIELD v = ../output/flow/data/v_4000.vti;
+
+# device and paths
+
+DEVICE_TYPE = any;                       // gpu, cpu, any
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/flow/data;       // saved fields: v_4000.vti
+CACHE_PATH  = ../output/flow/cache;      // kernels, and a program for this solver only that you can edit

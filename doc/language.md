@@ -54,8 +54,10 @@ DATA_PATH   = ../output/heat/data;
 CACHE_PATH  = ../output/heat/cache;
 ```
 
-`examples/` has larger ones, with several components: `ch.code`, `ac.code`, and
-`chaniso.code` with an anisotropic surface energy.
+`examples/` has larger ones. With several components: `ch.code`, `ac.code`, and
+`chaniso.code` with an anisotropic surface energy. With several fields that act on each other:
+`acaniso.code`, `kobayashi.code`, `flow.code`, `heat.code`, `convection.code`, `turing.code` and
+`twophase.code`.
 
 ## Declarations
 
@@ -367,6 +369,9 @@ that the time step is too large.
 ```
 INITFIELD c = noise(0.25, 0.05, 1);             // mean, amplitude, seed
 INITFIELD c = noise({0.3, 0.7}, 0.05, 1);       // one mean per component
+INITFIELD c = sphere(1, 0, 40, 2.8);            // inside, outside, radius, width
+INITFIELD c = sphere({0.9, 0.1}, {0.2, 0.8}, 40, 2.8);        // one value per component
+INITFIELD c = nuclei(60, 7, 1.7, 1);            // count, radius, width, seed
 INITFIELD c = SOLVERLOOP_STEP:4000;             // continue from a saved step in DATA_PATH
 INITFIELD c = ../output/ch/data/c_4000.vti;     // continue from a file
 ```
@@ -374,8 +379,19 @@ INITFIELD c = ../output/ch/data/c_4000.vti;     // continue from a file
 `noise` adds uniform random numbers between -amplitude and +amplitude. For a
 `SUM_TO_ONE` field, the means must sum to 1.
 
+`sphere` puts a sphere in the middle of the mesh, which is a circle on a 2D mesh. The
+radius and the width are lengths, not cells. At the distance r from the centre the value is
+outside + (inside - outside) * (1 - tanh((r - radius) / width)) / 2. For a `SUM_TO_ONE`
+field, the inside values must sum to 1, and so must the outside values.
+
+`nuclei` is for a field with several components, the first of which is the matrix. It puts
+round nuclei at random places in the matrix, which do not touch each other. They take turns
+to be component 1, 2, ... up to the last, and their profile is the one of `sphere`.
+
 A run that continues also takes over the step and the time, so
 `SOLVERLOOP_NSTEPS` counts from the very beginning. The mesh must be the same.
+Every field with a `DDT` equation needs its own `INITFIELD` to continue. If only some
+of them have one, the program prints a warning.
 
 A field without `INITFIELD` starts at zero. A field that is computed by an
 equation, such as `mu`, cannot have one.

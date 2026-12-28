@@ -1,11 +1,10 @@
 # OpenGenKernel
 OpenCL C++ Finite-Difference PDE Kernel Generator (made with AI)
 
-![Six simulations of crystals with different surface energy anisotropies](doc/chaniso.gif)
+![Six simulations: precipitation, dendrite, Turing pattern, vortices, heat flux, two-phase flow](doc/show.gif)
 
-The equations of `examples/chaniso.code` with other values of the constants. From left to right,
-the surface energy is two-fold, cubic and hexagonal. Top: round seeds, where each color has its own
-crystal orientation. Bottom: a mixture of four components that separates.
+Six of the files in `examples/`. Top: `acaniso.code`, `kobayashi.code` and `turing.code`.
+Bottom: `flow.code`, `heat.code` and `twophase.code`. Each picture has its own time scale.
 
 Write a partial differential equation in Einstein notation in a plain `.code`
 file, and run it on a GPU or CPU. [pystencils](https://pypi.org/project/pystencils/)
@@ -16,8 +15,21 @@ mu[i]     = 2 * WellHeight * c[i] * (1 - c[i]) * (1 - 2*c[i]) - Kappa[i,j] * LAP
 DDT(c[i]) = DIV(Mobility[i,j] * GRAD(mu[j]));
 ```
 
-`examples/` has three complete files: `ch.code` (Cahn-Hilliard), `ac.code` (Allen-Cahn) and
-`chaniso.code` (Cahn-Hilliard with a different surface energy anisotropy for each interface).
+`examples/` has complete files:
+
+| File | Content |
+|---|---|
+| `ch.code` | Cahn-Hilliard, a mixture of several components that separates |
+| `chaniso.code` | the same with a different surface energy anisotropy for each interface |
+| `ac.code` | Allen-Cahn, several phases of which one takes over |
+| `acaniso.code` | Allen-Cahn in 3D, precipitates of six phases with different anisotropies that use up a solute |
+| `kobayashi.code` | Kobayashi's model of a dendrite with 4-fold symmetry, in 3D |
+| `flow.code` | Navier-Stokes, vortices that merge and decay |
+| `heat.code` | heat conduction through an alloy that separates |
+| `convection.code` | Rayleigh-Benard convection, heat carried by a flow |
+| `turing.code` | reaction and diffusion of two substances that make a pattern of spots |
+| `twophase.code` | two liquids that separate and flow |
+
 The folders `examples/ch/` and `examples/ac/` have the C++ programs generated from them.
 
 | Document | Content |

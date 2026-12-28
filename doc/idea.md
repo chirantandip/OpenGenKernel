@@ -107,7 +107,7 @@ its options are listed by name in a table:
 |---|---|---|
 | time integration | `integrator_t` | `euler`, `rk2`, `rk4` |
 | boundary condition | `boundary_t` | `periodic`, `reflection` |
-| initial condition | `initfield_t` | `noise`, or a saved field |
+| initial condition | `initfield_t` | `noise`, `sphere`, `nuclei`, or a saved field |
 | output | `data_format_t` | `vti`, `png` |
 | compression | `compressor_t` | `gzip`, `lz4`, `lzma` |
 | device | `device_t` | `gpu`, `cpu`, `any` |
