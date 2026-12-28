@@ -1,6 +1,7 @@
 // generic_solver.hpp: a solver for any kernel.cl, from the description at its top.
 //
 // pyOGK writes the description; a handwritten kernel.cl needs it too:
+//   //@ option NAME VALUE                a KERNEL_ option that the kernels were generated with
 //   //@ halo N
 //   //@ axes xy                          axes with derivatives; without this line: xyz
 //   //@ zero NAME...                      entries of constants that the kernels leave out
@@ -16,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "code.hpp"
 #include "solver.hpp"
 
 namespace ogk {
@@ -44,6 +46,7 @@ struct stage_t
 
 struct program_t
 {
+    settings_t                options;         // KERNEL_ options that the kernels were generated with
     long                      halo = 0;        // points a kernel reads beyond its own
     std::string               axes = "xyz";
     std::vector<std::string>  zeros;

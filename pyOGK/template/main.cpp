@@ -11,6 +11,7 @@
 
 #include "backend.hpp"
 #include "boundary.hpp"
+#include "cache.hpp"
 #include "code.hpp"
 #include "data.hpp"
 #include "grid.hpp"
@@ -32,6 +33,7 @@ void run()
     const constants_t  constants  = read_constants(code.assigned);
     take(code.settings, "CACHE_PATH");        // only ../output/main uses it
     require_all_taken(code.settings);
+    require_options(cache_path, code);
 
     ${solver}_t solver(constants, mesh, backend, boundaries);
 

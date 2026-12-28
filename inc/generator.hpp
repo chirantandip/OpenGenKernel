@@ -6,6 +6,8 @@
 #include <map>
 #include <string>
 
+#include "code.hpp"
+
 namespace ogk {
 
 // Name -> text: kernel.cl, which begins with a description (generic_solver.hpp),
@@ -15,8 +17,7 @@ using files_t = std::map<std::string, std::string>;
 struct generator_t
 {
     // `axes` as mesh_t::axes gives them. The kernels have no derivatives along the others.
-    std::function<files_t(const std::string& equations, const std::string& axes,
-                          const std::filesystem::path& cache_path)> files;
+    std::function<files_t(const code_t& code, const std::string& axes, const std::filesystem::path& cache_path)> files;
 
     // Any text that changes when the files it makes may change.
     std::function<std::string()> version;

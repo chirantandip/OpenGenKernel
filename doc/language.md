@@ -38,6 +38,8 @@ MESH_CELLS      = {64, 64, 1};
 MESH_SPACING    = {1, 1, 1};
 MESH_BOUNDARIES = {periodic, reflection, periodic};
 
+KERNEL_ORDER = 2;
+
 SOLVERLOOP_INTEGRATOR = rk2;
 SOLVERLOOP_DT         = 0.1;
 SOLVERLOOP_NSTEPS     = 1000;
@@ -279,20 +281,25 @@ as `jump` above, and differentiate by that name.
 2. **Indices.** Each letter gets its index space, and the sums are found.
 3. **Expansion.** Every component becomes an expression of its own. Entries of
    constants that are zero disappear here.
-4. **Finite differences**, all second order, with spacing h along each axis:
+4. **Finite differences** of the order that `KERNEL_ORDER` sets. Here with spacing h
+   along an axis, and n = `KERNEL_ORDER` / 2:
 
-   | Written | Along one axis |
-   |---|---|
-   | `LAPLACIAN(f)` | (f[+1] - 2 f[0] + f[-1]) / h^2 |
-   | `DIV(k * GRAD(f))` | difference of the fluxes through the two faces of the cell, with k averaged to the face |
-   | `BIHARMONIC(f)` | the Laplacian applied twice |
-   | `DIFF(f, x)`, and `GRAD` in a `DOT` | (f[+1] - f[-1]) / (2 h) |
+   | Written | Along one axis | At order 2 | Reads up to |
+   |---|---|---|---|
+   | `DIFF(f, x)`, and `GRAD` in a `DOT` | central first difference | (f[+1] - f[-1]) / (2 h) | n |
+   | `LAPLACIAN(f)` | central second difference | (f[+1] - 2 f[0] + f[-1]) / h^2 | n |
+   | `DIV(k * GRAD(f))`, constant k | k times the Laplacian | the same | n |
+   | `DIV(k * GRAD(f))`, k from fields | difference of the fluxes through the cell faces, with k interpolated to the faces | k is averaged | 2n - 1 |
+   | `BIHARMONIC(f)` | the Laplacian applied twice | the same | 2n |
 
    Terms along an axis with 1 cell are left out. The flux form of `DIV` conserves
    the total amount of the field with periodic and reflecting boundaries.
 5. **`SUM_TO_ONE`.** The mean rate is subtracted.
-6. **Halo.** Its width is the largest distance at which a kernel reads: 0, 1, 2
-   or more cells.
+6. **Halo.** Its width follows from the operators and `KERNEL_ORDER`: it is the
+   largest distance at which a kernel reads. Distances add up where operators are
+   nested, also through inlined names. In `ch.code`, `mu` is stored, so each
+   kernel has one second difference and the halo is n. With `mu` inlined, it is a
+   difference of differences and the halo is 2n.
 
 ## Settings
 
@@ -310,7 +317,8 @@ that is set twice, is an error.
 
 Give exactly two of `MESH_CELLS`, `MESH_SPACING` and `MESH_SIZE`.
 
-An axis needs at least as many cells as the halo is wide.
+An axis needs at least as many cells as the halo is wide. The halo has no setting:
+its width follows from the equations and `KERNEL_ORDER`.
 
 `reflection` puts a mirror at both ends of the axis, half a cell outside the last
 points. What it does to a field depends on the declaration:
@@ -325,6 +333,20 @@ Some expressions do not behave like their declaration: a component of a gradient
 stored as a scalar (`s = DIFF(f, x)`), a curl, or a vector in turned crystal axes.
 With `reflection`, do not declare such a name if it is differentiated again. It is
 then inlined, which is always right.
+
+### Kernels
+
+These settings say how the kernels are generated. Changing one generates them again.
+
+| Setting | Meaning |
+|---|---|
+| `KERNEL_ORDER = 4;` | order of all finite differences: 2, 4, 6, ... |
+
+With order p, half the spacing makes the error of the derivatives about 2^p times
+smaller, if the mesh resolves the solution well. A higher order costs more per
+step, because the kernels read more points, and it needs a smaller time step.
+Compared with order 2, the largest stable step of order 4 is about 1.33 times
+smaller for diffusion and 1.78 times smaller for Cahn-Hilliard.
 
 ### Time loop
 

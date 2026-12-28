@@ -1,3 +1,4 @@
+//@ option KERNEL_ORDER 2
 //@ halo 1
 //@ axes xy
 //@ zero Mobility_0_1 Mobility_0_2 Mobility_0_3 Mobility_1_0 Mobility_1_2 Mobility_1_3 Mobility_2_0 Mobility_2_1 Mobility_2_3 Mobility_3_0 Mobility_3_1 Mobility_3_2

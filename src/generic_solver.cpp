@@ -46,11 +46,20 @@ static void read_flips(std::istream& words, program_t& program)
     program.flips[field] = read_names(words);
 }
 
+static void read_option(std::istream& words, program_t& program)
+{
+    std::string name, value;
+    words >> name;
+    std::getline(words, value);
+    program.options[name] = trimmed(value);
+}
+
 static void read_entry(std::istream& words, program_t& program)
 {
     std::string kind;
     words >> kind;
-    if (kind == "halo") words >> program.halo;
+    if (kind == "option") read_option(words, program);
+    else if (kind == "halo") words >> program.halo;
     else if (kind == "axes") words >> program.axes;
     else if (kind == "zero") program.zeros = read_names(words);
     else if (kind == "field") program.fields.push_back(read_field(words));

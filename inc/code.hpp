@@ -1,8 +1,9 @@
 // code.hpp: reading a .code file.
 //
-// The file has two kinds of statements:
-//   settings       MESH_..., SOLVERLOOP_..., DEVICE_..., DATA_..., CACHE_... and INITFIELD
-//   the equations  all the rest; the generator turns them into kernels
+// The file has three kinds of statements:
+//   settings         MESH_..., SOLVERLOOP_..., DEVICE_..., DATA_..., CACHE_... and INITFIELD
+//   kernel options   KERNEL_...; only the generator knows what they mean
+//   the equations    all the rest; the generator turns them into kernels
 // The kernels do not depend on the settings, except on which axes of the mesh have
 // more than one cell. Comments start with # or //.
 #pragma once
@@ -37,6 +38,7 @@ struct code_t
     std::string equations;         // with the ASSIGN statements
     settings_t  assigned;          // constant -> its value
     settings_t  settings;
+    settings_t  kernel_options;
     settings_t  initfields;        // field -> its INITFIELD state
 };
 

@@ -1,3 +1,4 @@
+//@ option KERNEL_ORDER 2
 //@ halo 1
 //@ axes xy
 //@ zero Kappa_0_0 Kappa_1_1 Kappa_2_2 WellHeight_0_0 WellHeight_1_1 WellHeight_2_2 BulkEnergy_0 Mobility_0_1 Mobility_0_2 Mobility_1_0 Mobility_1_2 Mobility_2_0 Mobility_2_1

@@ -14,7 +14,7 @@ namespace ogk {
 
 static std::string hash_of(const std::string& text) { return std::to_string(std::hash<std::string>{}(text)); }
 
-// ---- what the kernels depend on: the generator, the equations, the axes, the sizes, and which entries are zero
+// ---- what the kernels depend on: the generator, the equations, the options, the axes, the sizes, and which entries are zero
 
 static std::set<std::string> sizes_in(const std::string& equations)
 {
@@ -29,6 +29,7 @@ static std::string structure_of(const code_t& code, const mesh_t& mesh, const ge
 {
     std::ostringstream text;
     text << generator.version() << "\n" << equations_only(code) << "\naxes " << mesh.axes();
+    for (const auto& [name, value] : code.kernel_options) text << "\n" << name << " " << value;
     const std::set<std::string> sizes = sizes_in(code.equations);
     for (const auto& [name, tensor] : read_values(code.assigned)) {
         text << "\n" << name;
@@ -103,7 +104,7 @@ void update_cache(const std::filesystem::path& folder, const code_t& code, const
     records_t records = read_records(folder / "cache.txt");
     const std::string structure = hash_of(structure_of(code, mesh, generator));
     if (records["structure"] != structure || !has_all_files(folder)) {
-        for (const auto& [name, text] : generator.files(code.equations, mesh.axes(), folder))
+        for (const auto& [name, text] : generator.files(code, mesh.axes(), folder))
             replace_file(folder / name, text, records);
         records["structure"] = structure;
         std::cout << "generated " << (folder / "kernel.cl").string() << "\n";
@@ -130,6 +131,13 @@ static void require_axes(const std::string& axes, const mesh_t& mesh)
         if (axes.find(axis) == std::string::npos)
             throw std::runtime_error(std::string("the kernels were generated for a mesh with one cell along ") + axis +
                                      "; generate them again");
+}
+
+void require_options(const std::filesystem::path& folder, const code_t& code)
+{
+    for (const auto& [name, value] : read_program(read_file(folder / "kernel.cl")).options)
+        if (!code.kernel_options.contains(name) || code.kernel_options.at(name) != value)
+            throw std::runtime_error("the kernels were generated with " + name + " = " + value + "; generate them again");
 }
 
 kernels_t make_kernels(const std::string& source, const values_t& values, const mesh_t& mesh, backend_t& backend,

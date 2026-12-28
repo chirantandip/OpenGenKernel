@@ -89,9 +89,9 @@ and leaves the rest to pystencils and the OpenCL compiler.
 4. `main` runs the time loop.
 
 Python is needed only in step 2. The kernels are generated again only if the
-equations, a size such as the number of components, or the set of constants that
-are zero changes. Another value, mesh, time step or device uses the same
-`kernel.cl`.
+equations, a `KERNEL_` setting such as the order of the finite differences, a size
+such as the number of components, or the set of constants that are zero changes.
+Another value, mesh, time step or device uses the same `kernel.cl`.
 
 ## Design
 
@@ -133,7 +133,6 @@ The project itself stays small enough to read.
 These follow from the simple design:
 
 - a uniform, rectangular grid in 1D, 2D or 3D
-- second-order finite differences
 - explicit time integration, so the largest stable time step shrinks with the
   spacing: like its square for diffusion, and like its fourth power for
   Cahn-Hilliard

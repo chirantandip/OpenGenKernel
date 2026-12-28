@@ -17,7 +17,9 @@ void fill_halo(ndfield_t& field, const boundaries_t& boundaries)
 
 void require_as_many_points_as_halo(const layout_t& layout, int axis)
 {
-    if (layout.points[axis] < layout.halo) throw std::invalid_argument("an axis has fewer points than the halo");
+    if (layout.points[axis] >= layout.halo) return;
+    throw std::invalid_argument("the kernels read " + std::to_string(layout.halo) + " cells away, but the mesh has only " +
+                                std::to_string(layout.points[axis]) + " along " + "xyz"[axis]);
 }
 
 // The first point of the layer at `position` across an axis, and the size of `count` layers. They

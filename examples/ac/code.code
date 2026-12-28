@@ -52,6 +52,10 @@ MESH_CELLS      = {128, 128, 1};    // an axis with 1 cell is switched off
 MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {128, 128, 1};
 MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
 
+# kernels
+
+KERNEL_ORDER = 2;                   // order of the finite differences: 2, 4, 6, ...
+
 # time loop
 
 SOLVERLOOP_INTEGRATOR = euler;      // euler, rk2, rk4

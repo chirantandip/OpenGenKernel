@@ -56,10 +56,11 @@ static settings_t extract_assigned(std::string& equations) { return extract(equa
 code_t parse_code(const std::string& text)
 {
     code_t code;
-    code.text       = text;
-    code.equations  = without_comments(text);
-    code.settings   = extract(code.equations, "((?:MESH|SOLVERLOOP|DEVICE|DATA|CACHE)_\\w+)");
-    code.initfields = extract(code.equations, "INITFIELD\\s+(\\w+)");
+    code.text           = text;
+    code.equations      = without_comments(text);
+    code.settings       = extract(code.equations, "((?:MESH|SOLVERLOOP|DEVICE|DATA|CACHE)_\\w+)");
+    code.kernel_options = extract(code.equations, "(KERNEL_\\w+)");
+    code.initfields     = extract(code.equations, "INITFIELD\\s+(\\w+)");
     std::string rest = code.equations;
     code.assigned    = extract_assigned(rest);
     return code;

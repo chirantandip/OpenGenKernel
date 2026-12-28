@@ -19,11 +19,14 @@
 
 namespace ogk {
 
-// Make the folder fit the code. The generator only runs if the equations, a size,
-// the zero entries of the constants, the axes of the mesh or the generator itself changed. An
-// edited file is never overwritten: it is renamed, for example to main.edited.cpp.
+// Make the folder fit the code. The generator only runs if the equations, a KERNEL_
+// option, a size, the zero entries of the constants, the axes of the mesh or the generator itself
+// changed. An edited file is never overwritten: it is renamed, for example to main.edited.cpp.
 void update_cache(const std::filesystem::path& folder, const code_t& code, const mesh_t& mesh,
                   const generator_t& generator);
+
+// Throws if kernel.cl was generated with other KERNEL_ options than the code has.
+void require_options(const std::filesystem::path& folder, const code_t& code);
 
 // The kernels in kernel.cl with the values of the constants, from kernel.exe if that fits.
 kernels_t load_kernels(const std::filesystem::path& folder, const values_t& values, const mesh_t& mesh,

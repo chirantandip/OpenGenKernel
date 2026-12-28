@@ -9,13 +9,13 @@ Steps (doc/language.md, "What the generator derives"):
    a term is an error, unless SUM says where the sum is;
 3. expansion: one scalar expression per value of the free indices, with the
    constants as names such as Kappa_0_1 (zero entries drop out here);
-4. discretisation, 2nd order, applied directly to expressions so inlined names
-   can be evaluated at neighbour points:
-     LAPLACIAN(f)        sum_d (f[+d] - 2 f + f[-d]) / h_d^2
-     DIV(k GRAD(f))      face fluxes, k averaged to half points
-                         (k constant: same as k LAPLACIAN(f))
+4. discretisation, of the order KERNEL_ORDER, applied directly to expressions so
+   inlined names can be evaluated at neighbour points:
+     LAPLACIAN(f)        central second differences
+     DIV(k GRAD(f))      difference of the fluxes k GRAD(f) through the cell faces
+                         (k constant: k LAPLACIAN(f))
      BIHARMONIC(f)       LAPLACIAN(LAPLACIAN(f))
-     DIFF(f, x) and DOT(GRAD(f), GRAD(g)): central differences
+     DIFF(f, x) and DOT(GRAD(f), GRAD(g)): central first differences
    Derivatives along an axis that the mesh does not have are left out;
 5. SUM_TO_ONE: r_i -= (1/N) sum_k r_k on the DDT right-hand side.
 
@@ -142,12 +142,25 @@ class Vec:
         return Vec([(s * c, f) for c, f in self.flux])
 
 
+def weights(derivative, points):
+    """Whole numbers and their divisor, which give a derivative at 0 from the values at the points."""
+    exact = sp.finite_diff_weights(derivative, points, 0)[derivative][-1]
+    divisor = sp.ilcm(*(w.q for w in exact))
+    return [w * divisor for w in exact], divisor
+
+
 class Differences:
     """Finite differences on a mesh with the given axes. Along any other axis nothing changes, so derivatives are 0."""
 
-    def __init__(self, axes):
+    def __init__(self, axes, order):
         self.axes = [AXES[a] for a in axes]
         self.shifted = {}
+        self.reach = order // 2
+        points = range(-self.reach, self.reach + 1)
+        # From a face to the points around it, or from a point to the faces around it.
+        halves = [s + sp.Rational(1, 2) for s in range(-self.reach, self.reach)]
+        self.first, self.second = weights(1, points), weights(2, points)
+        self.at_face, self.across_face = weights(0, halves), weights(1, halves)
 
     def shift(self, expr, d, s):
         key = (expr, d, s)
@@ -159,27 +172,36 @@ class Differences:
             self.shifted[key] = expr.xreplace({a: a.get_shifted(*off) for a in expr.atoms(ps.Field.Access)})
         return self.shifted[key]
 
+    def combine(self, numbers, expr, d, start):
+        """Weighted sum of expr at the points start, start + 1, ... along axis d."""
+        return sum((w * self.shift(expr, d, s) for s, w in enumerate(numbers, start) if w), sp.Integer(0))
+
     def central(self, f, d):
         if d not in self.axes:
             return sp.Integer(0)
-        f = sp.sympify(f)
-        return IDX[d] * (self.shift(f, d, 1) - self.shift(f, d, -1)) / 2
+        numbers, divisor = self.first
+        return IDX[d] * self.combine(numbers, sp.sympify(f), d, -self.reach) / divisor
 
-    def face_div(self, k, f):
-        """div(k grad f), compact, k averaged to faces."""
+    def second_difference(self, f, d):
+        numbers, divisor = self.second
+        return self.combine(numbers, f, d, -self.reach) / divisor
+
+    def flux_difference(self, k, f, d):
+        """Difference of the fluxes k * (slope of f). What leaves a cell enters another one, so the total is conserved."""
+        numbers, divisor = self.across_face
+        slope = self.combine(numbers, f, d, 1 - self.reach)         # all three at the face between points 0 and 1
+        k_there = self.combine(self.at_face[0], k, d, 1 - self.reach) / self.at_face[1]
+        return self.combine(numbers, k_there * slope, d, -self.reach) / divisor**2
+
+    def div_grad(self, k, f):
+        """div(k grad f)"""
         k, f = sp.sympify(k), sp.sympify(f)
-        out = sp.Integer(0)
-        for d in self.axes:
-            fp, fm = self.shift(f, d, 1), self.shift(f, d, -1)
-            if not k.atoms(ps.Field.Access, sp.Dummy):        # shift reports a Dummy
-                out += IDX2[d] * k * (fp - 2 * f + fm)
-            else:
-                kp, km = (k + self.shift(k, d, 1)) / 2, (k + self.shift(k, d, -1)) / 2
-                out += IDX2[d] * (kp * (fp - f) - km * (f - fm))
-        return out
+        if k.atoms(ps.Field.Access, sp.Dummy):        # shift reports a Dummy
+            return sum((IDX2[d] * self.flux_difference(k, f, d) for d in self.axes), sp.Integer(0))
+        return sum((IDX2[d] * k * self.second_difference(f, d) for d in self.axes), sp.Integer(0))
 
     def div(self, v):
-        return sum((self.face_div(k, f) for k, f in v.flux), sp.Integer(0))
+        return sum((self.div_grad(k, f) for k, f in v.flux), sp.Integer(0))
 
     def dot(self, u, v):
         components = [[sum(k * self.central(f, d) for k, f in w.flux) for d in self.axes] for w in (u, v)]
@@ -204,8 +226,8 @@ class KernelSpec:
 
 
 class Lowering:
-    def __init__(self, program, sizes, values, axes):
-        self.differences = Differences(axes)
+    def __init__(self, program, sizes, values, axes, order):
+        self.differences = Differences(axes, order)
         self.p, self.sizes, self.values = program, sizes, values
         self.eqs = {e.target: e for e in program.equations if not e.ddt}
         self.ddts = [e for e in program.equations if e.ddt]
@@ -430,10 +452,10 @@ class Lowering:
                     raise ParseError("DIV needs a whole vector, such as k * GRAD(f); for components write DIFF(v[k], k)")
                 return self.differences.div(a)
             if node.name == "LAPLACIAN":
-                return self.differences.face_div(1, scalar(a, "LAPLACIAN"))
+                return self.differences.div_grad(1, scalar(a, "LAPLACIAN"))
             if node.name == "BIHARMONIC":
-                laplacian = self.differences.face_div(1, scalar(a, "BIHARMONIC"))
-                return self.differences.face_div(1, laplacian)
+                laplacian = self.differences.div_grad(1, scalar(a, "BIHARMONIC"))
+                return self.differences.div_grad(1, laplacian)
             return FUNCS[node.name](scalar(a, node.name))
         if isinstance(node, Pick):
             return self.eval(node.entries[self.axis(node.axis, env)], env)

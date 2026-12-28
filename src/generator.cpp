@@ -8,8 +8,6 @@
 #include <stdexcept>
 #include <vector>
 
-#include "code.hpp"
-
 namespace ogk {
 
 // ---- running a command
@@ -68,11 +66,13 @@ static files_t split_files(const std::string& text)
     return files;
 }
 
-static files_t generated(const std::string& equations, const std::string& axes, const std::filesystem::path& cache_path)
+static files_t generated(const code_t& code, const std::string& axes, const std::filesystem::path& cache_path)
 {
     const std::string folder = std::filesystem::absolute(cache_path).lexically_normal();
-    return split_files(run_command({"env", "PYTHONPATH=" OGK_FOLDER, python(), "-m", "pyOGK",
-                                    equations, axes, folder, OGK_PACKAGE}));
+    std::vector<std::string> words{"env", "PYTHONPATH=" OGK_FOLDER, python(), "-m", "pyOGK",
+                                   code.equations, axes, folder, OGK_PACKAGE};
+    for (const auto& [name, value] : code.kernel_options) words.push_back(name + "=" + value);
+    return split_files(run_command(words));
 }
 
 // The text of the module and its templates.
