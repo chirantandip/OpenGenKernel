@@ -9,7 +9,6 @@
 
 #include <filesystem>
 #include <functional>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,24 +19,12 @@
 
 namespace ogk {
 
-// ---- saving
-
 struct data_format_t
 {
     std::string extension;
     std::function<void(const std::filesystem::path& path, const std::string& name, const ndarray_t& values,
                        const mesh_t& mesh, const progress_t& now)> save;
 };
-
-// ---- loading
-
-struct loaded_t
-{
-    ndarray_t                 values;
-    std::optional<progress_t> progress;        // the step and time it was saved at, if the file has them
-};
-
-loaded_t load_vti(const std::filesystem::path& path, const layout_t& layout, const mesh_t& mesh);
 
 // ---- the DATA_ settings of a .code file
 

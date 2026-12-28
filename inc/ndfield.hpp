@@ -1,12 +1,11 @@
 // ndfield.hpp: fields in host and device memory, and their arithmetic.
 #pragma once
 
-#include <memory>
 #include <string>
 #include <vector>
 
-#include "backend.hpp"
 #include "grid.hpp"
+#include "hpcbackend.hpp"
 
 namespace ogk {
 
@@ -52,20 +51,21 @@ public:
     backend_t&        backend;
 
     ndfield_t(std::string n, const layout_t& l, bool sums_to_one, flips_t f, backend_t& b);
+    ndfield_t(ndfield_t&&) = default;        // a copy would use the same buffer
 
-    void      upload(const ndarray_t& from) { backend.memory->upload(from.values, *buffer_); }
+    void      upload(const ndarray_t& from) { backend.memory.upload(from.values, buffer_); }
     ndarray_t download() const;
 
-    view_t view() const { return {buffer_.get(), layout.frame()}; }
+    view_t view() const { return {&buffer_, layout.frame()}; }
 
     // The field seen with `origin` as its point {0, 0, 0} and `component` as its first one.
     view_t view_from(const index3_t& origin, int component = 0) const
     {
-        return {buffer_.get(), layout.frame().moved_to(origin, component)};
+        return {&buffer_, layout.frame().moved_to(origin, component)};
     }
 
 private:
-    std::unique_ptr<buffer_t> buffer_;
+    buffer_t buffer_;
 };
 
 ndfield_t zeros_like(const ndfield_t& field);

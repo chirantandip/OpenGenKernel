@@ -82,8 +82,8 @@ and leaves the rest to pystencils and the OpenCL compiler.
 1. `main` splits the file into equations, constants and settings.
 2. If the cache folder does not fit the equations, `main` starts `pyOGK`. It
    parses the equations, writes out the sums over indices, replaces derivatives
-   by finite differences, and lets pystencils simplify the result and print it
-   as C. That becomes OpenCL.
+   by finite differences, lets pystencils find common subexpressions, and prints
+   the result as OpenCL.
 3. OpenCL compiles the kernels for the device, with the constants as numbers in
    the source.
 4. `main` runs the time loop.
@@ -115,10 +115,22 @@ its options are listed by name in a table:
 A new option is one function and one line in its table. From then on a `.code`
 file can use its name.
 
+**A backend made of parts.** What computes is chosen when the project is compiled.
+`inc/hpcbackend.hpp` puts three parts together:
+
+```cpp
+using backend_t = hpcbackend_t<opencl_memory_t, opencl_compiler_t, opencl_launcher_t>;
+```
+
+Each part has its own header, which begins with a concept: what a memory, a compiler
+or a launcher must offer. A new part, for example memory shared by host and device, or
+a launcher that starts a kernel in blocks, is one class and a change of this line. It
+can wrap an existing part.
+
 **One number type.** The host, the device memory and the kernels all use
 `real_t`: `float` by default, or `double` with the other CMake preset.
 
-**Use what exists.** pystencils does the symbolic work and the common
+**Use what exists.** pystencils and sympy do the symbolic work and the common
 subexpressions, OpenCL compiles for the device, and ParaView reads the output.
 The project itself stays small enough to read.
 

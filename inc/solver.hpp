@@ -8,9 +8,9 @@
 #include <string>
 #include <vector>
 
-#include "backend.hpp"
 #include "boundary.hpp"
 #include "grid.hpp"
+#include "hpcbackend.hpp"
 #include "ndfield.hpp"
 
 namespace ogk {
@@ -25,7 +25,6 @@ struct evolved_t
 class solver_t
 {
 public:
-    const long   id;        // never reused, unlike an address
     const mesh_t mesh;
 
     virtual ~solver_t() = default;

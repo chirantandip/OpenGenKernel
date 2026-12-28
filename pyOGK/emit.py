@@ -1,162 +1,112 @@
-"""Turn pystencils C kernels into OpenCL C kernels over stencil_t.
+"""Print a kernel as OpenCL C over stencil_t. Each kernel becomes two functions:
 
-pystencils emits a function with its own loop nest over raw pointers. Here the
-loop nest is dropped and each kernel becomes two functions:
-
-    void name_point(ans, c, ...)      one grid point; sees each field through a
-                                      stencil_t (the prelude in src/compiler.cpp)
+    void name_point(ans, c, ...)      one grid point; sees each field through a stencil_t
+                                      (the prelude in src/compiler.cpp)
     __kernel void name(inv_dxyz, out, in...)
                                       anchors the stencil_ts at the work item's point;
                                       each field is a buffer and its frame
 
-Reads become named neighbour reads (c3_1_0_0 = c.data[str_c.x + 3] is component
-3 at the x+1 neighbour) and writes become ans[l].
+Reads are named after the neighbour: c3_1_0_0 = c.data[str_c.x + 3] is component 3 at
+the x+1 neighbour. Component l of the result is ans[l].
 """
-import re
-
+import pystencils as ps
 import sympy as sp
+from sympy.printing.c import C99CodePrinter
+from sympy.printing.precedence import PRECEDENCE
 
-from .parse import ParseError
+from .differences import IDX, IDX2
+from .parse import AXES, ParseError
 
-AXES = "xyz"
 # The names in the prelude and in the kernels below. A constant is a macro, so it would replace them.
 OWN_NAMES = {"x", "y", "z", "w", "xyz", "data", "stride", "inv_dxyz", "real_t", "real3", "long3", "long4", "stencil_t",
              "this_point", "offset_of", "stencil_at"}
 
 
-def _split_top(s, sep=","):
-    out, depth, cur = [], 0, ""
-    for ch in s:
-        depth += ch in "([" ; depth -= ch in ")]"
-        if ch == sep and depth == 0:
-            out.append(cur); cur = ""
+class OpenCLPrinter(C99CodePrinter):
+    def __init__(self):
+        super().__init__({"math_macros": {}})
+
+    def _print(self, expr, **kwargs):
+        if isinstance(expr, sp.Expr) and expr.is_number and not expr.is_Number:
+            expr = expr.evalf(17)        # sqrt(2) has no meaning in OpenCL, where 2 is an int
+        return super()._print(expr, **kwargs)
+
+    def _print_Access(self, access):
+        """The name of a neighbour read."""
+        steps = [str(o).replace("-", "m") for o in access.offsets]
+        return "_".join([f"{access.field.name}{access.index[0]}", *steps])
+
+    def _print_Pow(self, power):
+        """Whole and half powers as products, which are faster than pow."""
+        base, exponent = power.as_base_exp()
+        size = abs(exponent)
+        if not (2 * size).is_Integer or size > 8:
+            return f"pow((real_t)({self._print(base)}), (real_t)({self._print(exponent)}))"
+        if size.is_Integer:
+            text = repeated(self.parenthesize(base, PRECEDENCE["Func"]), int(size))
         else:
-            cur += ch
-    return out + [cur]
+            text = repeated(f"sqrt({self._print(base)})", int(2 * size))
+        return text if exponent > 0 else f"(1.0/{text})"
 
 
-def _block(src, start):
-    """Text between the brace at/after `start` and its matching close."""
-    i = src.index("{", start)
-    depth = 0
-    for j in range(i, len(src)):
-        depth += (src[j] == "{") - (src[j] == "}")
-        if depth == 0:
-            return src[i + 1:j], j
-    raise ValueError("unbalanced braces")
+def repeated(factor, times):
+    """The product of equal factors. The halves are equal too, so the compiler computes only one."""
+    if times == 1:
+        return factor
+    half = repeated(factor, times // 2)
+    return f"({half}*{half}*{factor})" if times % 2 else f"({half}*{half})"
 
 
-def _parse_index(field_name, text):
-    """(dx, dy, dz, l) from a pystencils index expression."""
-    text = re.sub(r"(\d+)LL", r"\1", text)
-    ctr = sp.symbols("ctr_0:3")
-    strides = sp.symbols(f"_stride_{field_name}_0:4")
-    loc = {str(s): s for s in (*ctr, *strides)}
-    e = sp.expand(sp.sympify(text, locals=loc))
-    off = []
-    for d in range(3):
-        o = sp.simplify(e.coeff(strides[d]) - ctr[d])
-        if not o.is_Integer:
-            raise ValueError(f"non-constant offset in {text}")
-        off.append(int(o))
-    l = e.coeff(strides[3])
-    rest = sp.expand(e - sum(e.coeff(s) * s for s in strides))
-    if not l.is_Integer or rest != 0:
-        raise ValueError(f"unexpected index expression {text}")
-    return (*off, int(l))
+def code(expr):
+    return " ".join(OpenCLPrinter().doprint(expr).split())
 
 
-def _accesses(body):
-    """Yield (start, end, field, index_text) for every _data_X[...] in body."""
-    for m in re.finditer(r"_data_(\w+)\[", body):
-        depth, j = 1, m.end()
-        while depth:
-            depth += (body[j] == "[") - (body[j] == "]")
-            j += 1
-        yield m.start(), j, m[1], body[m.end():j - 1]
+def position(access):
+    """Where the value is in the data of its stencil_t: str_c.x + 3"""
+    strides = [sp.Symbol(f"str_{access.field.name}.{axis}") for axis in AXES]
+    return sum((o * stride for o, stride in zip(access.offsets, strides)), sp.Integer(access.index[0]))
 
 
-def _read_name(f, off):
-    tag = lambda v: f"m{-v}" if v < 0 else str(v)
-    dx, dy, dz, l = off
-    return f"{f}{l}_{tag(dx)}_{tag(dy)}_{tag(dz)}"
+def declarations(spec, assignments):
+    """(type, name, value) of everything that a point function declares, in order."""
+    used = set().union(*(a.rhs.atoms(ps.Field.Access, sp.Symbol) for a in assignments.all_assignments))
+    reads = sorted((a for a in used if isinstance(a, ps.Field.Access)),
+                   key=lambda a: (a.field.name, a.index[0], *a.offsets))
+    for field in sorted({a.field.name for a in reads if any(a.offsets)}):
+        yield "long3", f"str_{field}", f"{field}.stride"
+    for symbols, power in (IDX, 1), (IDX2, 2):
+        for symbol, axis in zip(symbols, AXES):
+            if symbol in used:
+                yield "real_t", symbol.name, "*".join([f"{spec.reads[0]}.inv_dxyz.{axis}"] * power)
+    for a in reads:
+        yield "real_t", code(a), f"{a.field.name}.data[{code(position(a))}]"
+    for a in assignments.subexpressions:
+        yield "real_t", a.lhs.name, code(a.rhs)
 
 
-def _read_expr(f, off):
-    dx, dy, dz, l = off
-    s = ""
-    for v, a in zip((dx, dy, dz), AXES):
-        if v:
-            s += (" - " if v < 0 else " + ") + (f"{abs(v)}*" if abs(v) != 1 else "") + f"str_{f}.{a}"
-    if l or not s:
-        s += f" + {l}"
-    s = "-" + s[3:] if s.startswith(" - ") else s[3:]
-    return f"{f}.data[{s}]"
-
-
-def point_body(c_src, func, constants):
-    """Statements of pystencils function `func`, rewritten for one grid point."""
-    m = re.search(rf"void\s+{func}\s*\((.*?)\)\s*\{{", c_src, re.S)
-    params = [p.split()[-1] for p in _split_top(m[1])]
-    body, _ = _block(c_src, m.end() - 1)
-
-    # statements hoisted above the loops, then the innermost loop body
-    pre = body[:body.index("for(")]
-    for _ in range(3):
-        body, _ = _block(body, body.index("for("))
-
-    reads, pieces, last = {}, [], 0
-    for s, e, f, idx in _accesses(body):
-        off = _parse_index(f, idx)
-        pieces.append(body[last:s])
-        stmt_start = body.rfind(";", 0, s) + 1
-        if body[stmt_start:s].strip() == "" and re.match(r"\s*=[^=]", body[e:]):
-            if off[:3] != (0, 0, 0):
-                raise ValueError(f"write to {f} at offset {off[:3]}")
-            pieces.append(f"ans[{off[3]}]")
-        else:
-            reads.setdefault(f, set()).add(off)
-            pieces.append(_read_name(f, off))
-        last = e
-    body = "".join(pieces) + body[last:]
-
-    lines = [f"const long3 str_{f} = {f}.stride;" for f in sorted(reads)
-             if any(off[:3] != (0, 0, 0) for off in reads[f])]
-    for p in params:
-        if m := re.fullmatch(r"idx(2?)_([0-2])", p):
-            q = f"{min(reads)}.inv_dxyz.{AXES[int(m[2])]}"
-            lines.append(f"const real_t {p} = {q}" + (f"*{q};" if m[1] else ";"))
-        elif p not in constants and not p.startswith(("_data_", "_size_", "_stride_")):
-            raise ValueError(f"unexpected kernel argument {p}")
-    for f in sorted(reads):
-        for off in sorted(reads[f], key=lambda o: (o[3], *o[:3])):
-            lines.append(f"const real_t {_read_name(f, off)} = {_read_expr(f, off)};")
-    for stmt in (pre + body).split(";"):
-        if stmt := " ".join(stmt.split()):
-            lines.append(re.sub(r"\bdouble\b", "real_t", stmt) + ";")
-    return lines
-
-
-def _require_distinct(names, constants):
+def require_distinct(names, constants):
     """names: the ones that a point function declares."""
-    for n in names:
-        if names.count(n) > 1:
-            raise ParseError(f"two things in a kernel would have the name {n}; rename a field")
+    for name in names:
+        if names.count(name) > 1:
+            raise ParseError(f"two things in a kernel would have the name {name}; rename a field")
     if clash := sorted((OWN_NAMES | set(names)) & set(constants)):
         raise ParseError(f"the kernels use the name {clash[0]} themselves; rename that constant")
 
 
-def kernel(c_src, name, written, reads, constants):
-    """OpenCL source of one kernel. `constants` are the names it may use without declaring them."""
-    body = point_body(c_src, name, constants)
-    _require_distinct(["ans", *reads, *re.findall(r"^const \w+ (\w+) =", "\n".join(body), re.M)], constants)
-    point_args = ["__global real_t* restrict ans"] + [f"const stencil_t {f}" for f in reads]
-    args = (["const real3 inv_dxyz_", f"__global real_t* restrict {written}", f"const long4 {written}_frame_"]
-            + [a for f in reads for a in (f"__global const real_t* restrict {f}", f"const long4 {f}_frame_")])
-    calls = ([f"{written} + offset_of({written}_frame_, this_point())"]
-             + [f"stencil_at({f}, {f}_frame_, this_point(), inv_dxyz_)" for f in reads])
+def kernel(spec, constants):
+    """OpenCL source of one kernel. constants are the names it may use without declaring them."""
+    assignments = ps.simp.sympy_cse(spec.assignments)
+    declared = list(declarations(spec, assignments))
+    require_distinct(["ans", *spec.reads, *(name for _, name, _ in declared)], constants)
+    body = [f"const {kind} {name} = {value};" for kind, name, value in declared]
+    body += [f"ans[{a.lhs.index[0]}] = {code(a.rhs)};" for a in assignments.main_assignments]
+    point_args = ["__global real_t* restrict ans"] + [f"const stencil_t {f}" for f in spec.reads]
+    args = (["const real3 inv_dxyz_", f"__global real_t* restrict {spec.written}", f"const long4 {spec.written}_frame_"]
+            + [a for f in spec.reads for a in (f"__global const real_t* restrict {f}", f"const long4 {f}_frame_")])
+    calls = ([f"{spec.written} + offset_of({spec.written}_frame_, this_point())"]
+             + [f"stencil_at({f}, {f}_frame_, this_point(), inv_dxyz_)" for f in spec.reads])
     return "\n".join([
-        f"static inline void {name}_point(", "    " + ",\n    ".join(point_args) + ")", "{",
-        *("    " + ln for ln in body), "}", "",
-        f"__kernel void {name}(", "    " + ",\n    ".join(args) + ")", "{",
-        f"    {name}_point(", "        " + ",\n        ".join(calls) + ");", "}", ""])
+        f"static inline void {spec.name}_point(", "    " + ",\n    ".join(point_args) + ")", "{",
+        *("    " + line for line in body), "}", "",
+        f"__kernel void {spec.name}(", "    " + ",\n    ".join(args) + ")", "{",
+        f"    {spec.name}_point(", "        " + ",\n        ".join(calls) + ");", "}", ""])

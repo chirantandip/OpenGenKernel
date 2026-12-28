@@ -1,12 +1,14 @@
-// generator.hpp: turns equations into the files of a cache folder.
+// generator.hpp: turns equations into the files of a cache folder, with the Python module pyOGK.
+//
+// The environment variable OGK_PYTHON replaces the Python that CMake was given.
 #pragma once
 
 #include <filesystem>
-#include <functional>
 #include <map>
 #include <string>
 
 #include "code.hpp"
+#include "grid.hpp"
 
 namespace ogk {
 
@@ -14,17 +16,10 @@ namespace ogk {
 // and the program for this solver only.
 using files_t = std::map<std::string, std::string>;
 
-struct generator_t
-{
-    // `axes` as mesh_t::axes gives them. The kernels have no derivatives along the others.
-    std::function<files_t(const code_t& code, const std::string& axes, const std::filesystem::path& cache_path)> files;
+files_t generate(const code_t& code, const mesh_t& mesh, const std::filesystem::path& cache_path);
 
-    // Any text that changes when the files it makes may change.
-    std::function<std::string()> version;
-};
-
-// The Python module pyOGK. The environment variable OGK_PYTHON replaces the Python
-// that CMake was given.
-extern const generator_t pystencils;
+// All that the files depend on: the generator itself, the equations however they are spaced, the
+// axes of the mesh, the KERNEL_ options, the sizes, and which entries of the constants are zero.
+std::string generated_from(const code_t& code, const mesh_t& mesh);
 
 }  // namespace ogk

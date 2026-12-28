@@ -7,6 +7,8 @@
 #include <random>
 #include <stdexcept>
 
+#include "vti.hpp"
+
 namespace ogk {
 
 // ---- uniform noise

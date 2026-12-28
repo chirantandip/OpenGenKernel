@@ -18,7 +18,8 @@ $constant_values
 
 inline ${solver}_t::${solver}_t(const constants_t& constants, const mesh_t& mesh, backend_t& backend,
 $constructor_indent const boundaries_t& boundaries)
-:   solver_t(load_kernels(cache_path, values_of(constants), mesh, backend), /*halo*/ $halo, mesh, backend, boundaries),
+:   solver_t(load_kernels(cache_path, values_of(constants), mesh, backend), halo_of(cache_path), mesh, backend,
+             boundaries),
 $field_makes
 {
 $field_roles

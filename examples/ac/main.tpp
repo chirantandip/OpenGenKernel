@@ -26,7 +26,8 @@ inline values_t values_of(const constants_t& constants)
 
 inline allen_cahn_multiphase_t::allen_cahn_multiphase_t(const constants_t& constants, const mesh_t& mesh, backend_t& backend,
                                                         const boundaries_t& boundaries)
-:   solver_t(load_kernels(cache_path, values_of(constants), mesh, backend), /*halo*/ 1, mesh, backend, boundaries),
+:   solver_t(load_kernels(cache_path, values_of(constants), mesh, backend), halo_of(cache_path), mesh, backend,
+             boundaries),
     phi(make_field("phi", 3, true)),
     ddt_phi(make_field("ddt_phi", 3))
 {

@@ -6,14 +6,8 @@
 
 namespace ogk {
 
-static long new_solver_id()
-{
-    static long last = 0;
-    return ++last;
-}
-
 solver_t::solver_t(kernels_t kernels, long halo, const mesh_t& m, backend_t& backend, const boundaries_t& boundaries)
-:   id(new_solver_id()), mesh(m), kernels_(std::move(kernels)), halo_(halo), backend_(backend), boundaries_(boundaries)
+:   mesh(m), kernels_(std::move(kernels)), halo_(halo), backend_(backend), boundaries_(boundaries)
 {
     require_valid(mesh);
 }
@@ -46,7 +40,7 @@ void solver_t::launch(const std::string& kernel, ndfield_t& output, const std::v
 {
     std::vector<argument_t> arguments{mesh.inverse_spacing(), output.view()};
     for (const ndfield_t* input : inputs) arguments.push_back(input->view());
-    backend_.launcher->launch(*kernels_.at(kernel), mesh.points, arguments);
+    backend_.launcher.launch(kernels_.at(kernel), mesh.points, arguments);
 }
 
 real_t largest_rate(solver_t& solver)

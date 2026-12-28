@@ -2,47 +2,20 @@
 
 #include <algorithm>
 #include <iostream>
-#include <iterator>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 
+#include "generator.hpp"
 #include "generic_solver.hpp"
 
 namespace ogk {
 
-static std::string hash_of(const std::string& text) { return std::to_string(std::hash<std::string>{}(text)); }
-
-// ---- what the kernels depend on: the generator, the equations, the options, the axes, the sizes, and which entries are zero
-
-static std::set<std::string> sizes_in(const std::string& equations)
-{
-    const std::regex index_space("INDEX_t\\s+\\w+\\s*\\(\\s*(\\w+)");
-    std::set<std::string> sizes;
-    for (std::sregex_iterator match(equations.begin(), equations.end(), index_space), end; match != end; ++match)
-        sizes.insert((*match)[1]);
-    return sizes;
-}
-
-static std::string structure_of(const code_t& code, const mesh_t& mesh, const generator_t& generator)
-{
-    std::ostringstream text;
-    text << generator.version() << "\n" << equations_only(code) << "\naxes " << mesh.axes();
-    for (const auto& [name, value] : code.kernel_options) text << "\n" << name << " " << value;
-    const std::set<std::string> sizes = sizes_in(code.equations);
-    for (const auto& [name, tensor] : read_values(code.assigned)) {
-        text << "\n" << name;
-        for (int n : tensor.shape) text << " " << n;
-        text << ":";
-        for (real_t x : tensor.values) text << " " << (sizes.contains(name) ? x : real_t(x != 0));
-    }
-    return text.str();
-}
-
-// ---- cache.txt: lines with a name and a hash
+// ---- cache.txt: lines with a name and a hash, one for each file and one for what they were made from
 
 using records_t = std::map<std::string, std::string>;
+
+static const std::string made_from = "made_from";
 
 static records_t read_records(const std::filesystem::path& path)
 {
@@ -91,22 +64,20 @@ static void replace_file(const std::filesystem::path& path, const std::string& t
 
 // ---- the folder
 
-static bool has_all_files(const std::filesystem::path& folder)
+static bool has_all_files(const std::filesystem::path& folder, const records_t& records)
 {
-    const auto names = {"kernel.cl", "main.hpp", "main.tpp", "main.cpp", "CMakeLists.txt"};
-    return std::all_of(names.begin(), names.end(),
-                       [&](const char* name) { return std::filesystem::exists(folder / name); });
+    return std::all_of(records.begin(), records.end(), [&](const auto& record) {
+        return record.first == made_from || std::filesystem::exists(folder / record.first);
+    });
 }
 
-void update_cache(const std::filesystem::path& folder, const code_t& code, const mesh_t& mesh,
-                  const generator_t& generator)
+void update_cache(const std::filesystem::path& folder, const code_t& code, const mesh_t& mesh)
 {
     records_t records = read_records(folder / "cache.txt");
-    const std::string structure = hash_of(structure_of(code, mesh, generator));
-    if (records["structure"] != structure || !has_all_files(folder)) {
-        for (const auto& [name, text] : generator.files(code, mesh.axes(), folder))
-            replace_file(folder / name, text, records);
-        records["structure"] = structure;
+    const std::string now = hash_of(generated_from(code, mesh));
+    if (records[made_from] != now || !has_all_files(folder, records)) {
+        for (const auto& [name, text] : generate(code, mesh, folder)) replace_file(folder / name, text, records);
+        records[made_from] = now;
         std::cout << "generated " << (folder / "kernel.cl").string() << "\n";
     }
     replace_file(folder / "code.code", code.text, records);
@@ -114,6 +85,11 @@ void update_cache(const std::filesystem::path& folder, const code_t& code, const
 }
 
 // ---- kernels
+
+static program_t program_in(const std::filesystem::path& folder)
+{
+    return read_program(read_file(folder / "kernel.cl"));
+}
 
 static void require_zeros(const std::vector<std::string>& zeros, const values_t& values)
 {
@@ -135,9 +111,15 @@ static void require_axes(const std::string& axes, const mesh_t& mesh)
 
 void require_options(const std::filesystem::path& folder, const code_t& code)
 {
-    for (const auto& [name, value] : read_program(read_file(folder / "kernel.cl")).options)
+    for (const auto& [name, value] : program_in(folder).options)
         if (!code.kernel_options.contains(name) || code.kernel_options.at(name) != value)
-            throw std::runtime_error("the kernels were generated with " + name + " = " + value + "; generate them again");
+            throw std::runtime_error("the kernels were generated with " + name + " = " + value +
+                                     "; generate them again");
+}
+
+long halo_of(const std::filesystem::path& folder)
+{
+    return program_in(folder).halo;
 }
 
 kernels_t make_kernels(const std::string& source, const values_t& values, const mesh_t& mesh, backend_t& backend,
@@ -146,7 +128,7 @@ kernels_t make_kernels(const std::string& source, const values_t& values, const 
     const program_t program = read_program(source);
     require_zeros(program.zeros, values);
     require_axes(program.axes, mesh);
-    return backend.compiler->compile(defines(values) + source, compiled);
+    return backend.compiler.compile(defines(values) + source, compiled);
 }
 
 kernels_t load_kernels(const std::filesystem::path& folder, const values_t& values, const mesh_t& mesh,

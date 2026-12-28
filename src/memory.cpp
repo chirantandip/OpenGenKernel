@@ -49,19 +49,19 @@ opencl_device_t::opencl_device_t(device_t kind) : device(find_device(kind))
 
 // ---- OpenCL memory
 
-std::unique_ptr<buffer_t> opencl_memory_t::allocate(size_t count)
+cl::Buffer opencl_memory_t::allocate(size_t count)
 {
-    return std::make_unique<opencl_buffer_t>(cl::Buffer(on_->context, CL_MEM_READ_WRITE, count * sizeof(real_t)));
+    return cl::Buffer(on_.context, CL_MEM_READ_WRITE, count * sizeof(real_t));
 }
 
-void opencl_memory_t::upload(const std::vector<real_t>& from, buffer_t& to)
+void opencl_memory_t::upload(const std::vector<real_t>& from, cl::Buffer& to)
 {
-    on_->queue.enqueueWriteBuffer(handle_of(to), CL_TRUE, 0, from.size() * sizeof(real_t), from.data());
+    on_.queue.enqueueWriteBuffer(to, CL_TRUE, 0, from.size() * sizeof(real_t), from.data());
 }
 
-void opencl_memory_t::download(const buffer_t& from, std::vector<real_t>& to)
+void opencl_memory_t::download(const cl::Buffer& from, std::vector<real_t>& to)
 {
-    on_->queue.enqueueReadBuffer(handle_of(from), CL_TRUE, 0, to.size() * sizeof(real_t), to.data());
+    on_.queue.enqueueReadBuffer(from, CL_TRUE, 0, to.size() * sizeof(real_t), to.data());
 }
 
 }  // namespace ogk

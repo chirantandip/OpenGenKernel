@@ -8,9 +8,8 @@ namespace ogk {
 // corners are filled too.
 void fill_halo(ndfield_t& field, const boundaries_t& boundaries)
 {
-    const boundary_t* const by_axis[] = {&boundaries.x, &boundaries.y, &boundaries.z};
     for (int axis = 0; axis < 3; ++axis)
-        if (field.layout.halo_width(axis) > 0) (*by_axis[axis])(field, axis);
+        if (field.layout.halo_width(axis) > 0) boundaries[axis](field, axis);
 }
 
 // ---- for writing conditions
@@ -18,8 +17,8 @@ void fill_halo(ndfield_t& field, const boundaries_t& boundaries)
 void require_as_many_points_as_halo(const layout_t& layout, int axis)
 {
     if (layout.points[axis] >= layout.halo) return;
-    throw std::invalid_argument("the kernels read " + std::to_string(layout.halo) + " cells away, but the mesh has only " +
-                                std::to_string(layout.points[axis]) + " along " + "xyz"[axis]);
+    throw std::invalid_argument("the kernels read " + std::to_string(layout.halo) + " cells away, but the mesh has " +
+                                "only " + std::to_string(layout.points[axis]) + " along " + "xyz"[axis]);
 }
 
 // The first point of the layer at `position` across an axis, and the size of `count` layers. They
@@ -41,7 +40,8 @@ static index3_t layers_size(const layout_t& layout, int axis, long count)
 void copy_layers(ndfield_t& field, int axis, long from, long to, long count)
 {
     const layout_t& layout = field.layout;
-    copy(field, layer_start(layout, axis, from), field, layer_start(layout, axis, to), layers_size(layout, axis, count));
+    copy(field, layer_start(layout, axis, from), field, layer_start(layout, axis, to),
+         layers_size(layout, axis, count));
 }
 
 void negate_layers(ndfield_t& field, int component, int axis, long from, long count)
@@ -86,9 +86,7 @@ options_t<boundary_t> boundary_conditions{{"periodic", periodic}, {"reflection",
 boundaries_t read_boundaries(settings_t& settings)
 {
     const auto [x, y, z] = take_axes(settings, "MESH_BOUNDARIES");
-    return {.x = choose(boundary_conditions, x),
-            .y = choose(boundary_conditions, y),
-            .z = choose(boundary_conditions, z)};
+    return {choose(boundary_conditions, x), choose(boundary_conditions, y), choose(boundary_conditions, z)};
 }
 
 }  // namespace ogk

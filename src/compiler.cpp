@@ -1,7 +1,6 @@
 #include "compiler.hpp"
 
 #include <algorithm>
-#include <functional>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -73,22 +72,19 @@ static cl::Program built(const opencl_device_t& on, cl::Program program)
     return program;
 }
 
-static kernels_t kernels_in(cl::Program program)
+static kernels_of_t<cl::Kernel> kernels_in(cl::Program program)
 {
     std::vector<cl::Kernel> handles;
     program.createKernels(&handles);
 
-    kernels_t kernels;
-    for (const cl::Kernel& handle : handles)
-        kernels[handle.getInfo<CL_KERNEL_FUNCTION_NAME>()] = std::make_unique<opencl_kernel_t>(handle);
+    kernels_of_t<cl::Kernel> kernels;
+    for (const cl::Kernel& handle : handles) kernels[handle.getInfo<CL_KERNEL_FUNCTION_NAME>()] = handle;
     return kernels;
 }
 
 // ---- compiled kernels in a file: a line that tells whether it fits, then the binary
 
 using binary_t = std::vector<unsigned char>;
-
-static std::string hash_of(const std::string& text) { return std::to_string(std::hash<std::string>{}(text)); }
 
 static std::string first_line(const opencl_device_t& on, const std::string& source, const std::string& binary)
 {
@@ -131,11 +127,11 @@ static cl::Program load_or_build(const opencl_device_t& on, const std::string& s
     return program;
 }
 
-kernels_t opencl_compiler_t::compile(const std::string& source, const std::filesystem::path& compiled)
+kernels_of_t<cl::Kernel> opencl_compiler_t::compile(const std::string& source, const std::filesystem::path& compiled)
 {
     const std::string whole = opencl_prelude + source;
-    if (compiled.empty()) return kernels_in(built(*on_, cl::Program(on_->context, whole)));
-    return kernels_in(load_or_build(*on_, whole, compiled));
+    if (compiled.empty()) return kernels_in(built(on_, cl::Program(on_.context, whole)));
+    return kernels_in(load_or_build(on_, whole, compiled));
 }
 
 }  // namespace ogk

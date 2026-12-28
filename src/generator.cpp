@@ -3,10 +3,13 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
+
+#include "constants.hpp"
 
 namespace ogk {
 
@@ -45,7 +48,50 @@ static std::string run_command(const std::vector<std::string>& words)
     return output;
 }
 
-// ---- pystencils
+// ---- what the generator is told about the constants and options
+
+// The names in INDEX_t comp(NumComps);
+static std::set<std::string> sizes_in(const std::string& equations)
+{
+    const std::regex index_space("INDEX_t\\s+\\w+\\s*\\(\\s*(\\w+)");
+    std::set<std::string> sizes;
+    for (std::sregex_iterator match(equations.begin(), equations.end(), index_space), end; match != end; ++match)
+        sizes.insert((*match)[1]);
+    return sizes;
+}
+
+// Every `count` parts in a row become one part [a,b,...].
+static std::vector<std::string> grouped(const std::vector<std::string>& parts, size_t count)
+{
+    std::vector<std::string> groups;
+    for (size_t i = 0; i < parts.size(); ++i)
+        if (i % count == 0) groups.push_back("[" + parts[i]);
+        else groups.back() += "," + parts[i];
+    for (std::string& group : groups) group += "]";
+    return groups;
+}
+
+// Such as [[1,0],[0,1]]: 0 for the entries that are zero, 1 for all others.
+static std::string nonzeros(const tensor_t& tensor)
+{
+    std::vector<std::string> parts;
+    for (real_t x : tensor.values) parts.push_back(x == 0 ? "0" : "1");
+    for (auto n = tensor.shape.rbegin(); n != tensor.shape.rend(); ++n) parts = grouped(parts, *n);
+    return parts.front();
+}
+
+// NAME=VALUE for every option and constant.
+static std::vector<std::string> given(const code_t& code)
+{
+    std::vector<std::string> words;
+    for (const auto& [name, value] : code.kernel_options) words.push_back(name + "=" + value);
+    const std::set<std::string> sizes = sizes_in(code.equations);
+    for (const auto& [name, tensor] : read_values(code.assigned))
+        words.push_back(name + "=" + (sizes.contains(name) ? trimmed(code.assigned.at(name)) : nonzeros(tensor)));
+    return words;
+}
+
+// ---- pyOGK
 
 static std::string python()
 {
@@ -66,12 +112,13 @@ static files_t split_files(const std::string& text)
     return files;
 }
 
-static files_t generated(const code_t& code, const std::string& axes, const std::filesystem::path& cache_path)
+// -P: Python does not look for pyOGK in the folder where the program starts.
+files_t generate(const code_t& code, const mesh_t& mesh, const std::filesystem::path& cache_path)
 {
     const std::string folder = std::filesystem::absolute(cache_path).lexically_normal();
-    std::vector<std::string> words{"env", "PYTHONPATH=" OGK_FOLDER, python(), "-m", "pyOGK",
-                                   code.equations, axes, folder, OGK_PACKAGE};
-    for (const auto& [name, value] : code.kernel_options) words.push_back(name + "=" + value);
+    std::vector<std::string> words{"env", "PYTHONPATH=" OGK_FOLDER, python(), "-P", "-m", "pyOGK",
+                                   code.equations, mesh.axes(), folder, OGK_PACKAGE};
+    for (const std::string& word : given(code)) words.push_back(word);
     return split_files(run_command(words));
 }
 
@@ -86,6 +133,12 @@ static std::string module_text()
     return text;
 }
 
-const generator_t pystencils{.files = generated, .version = module_text};
+std::string generated_from(const code_t& code, const mesh_t& mesh)
+{
+    const std::string equations = std::regex_replace(code.equations, std::regex("\\s+"), " ");
+    std::string text = module_text() + "\n" + trimmed(equations) + "\naxes " + mesh.axes();
+    for (const std::string& word : given(code)) text += "\n" + word;
+    return text;
+}
 
 }  // namespace ogk

@@ -32,6 +32,8 @@ void write_file(const std::filesystem::path& path, const std::string& text)
     write_file(path, [&](std::ostream& file) { file << text; });
 }
 
+std::string hash_of(const std::string& text) { return std::to_string(std::hash<std::string>{}(text)); }
+
 // ---- a .code file
 
 // Move every `name = value;` out of `text`, where `name` is a pattern with one group.
@@ -51,29 +53,19 @@ static std::string without_comments(const std::string& text)
     return std::regex_replace(text, std::regex("(#|//)[^\n]*"), "");
 }
 
-static settings_t extract_assigned(std::string& equations) { return extract(equations, "ASSIGN\\s+(\\w+)"); }
-
 code_t parse_code(const std::string& text)
 {
     code_t code;
     code.text           = text;
     code.equations      = without_comments(text);
+    code.assigned       = extract(code.equations, "ASSIGN\\s+(\\w+)");
     code.settings       = extract(code.equations, "((?:MESH|SOLVERLOOP|DEVICE|DATA|CACHE)_\\w+)");
     code.kernel_options = extract(code.equations, "(KERNEL_\\w+)");
     code.initfields     = extract(code.equations, "INITFIELD\\s+(\\w+)");
-    std::string rest = code.equations;
-    code.assigned    = extract_assigned(rest);
     return code;
 }
 
 code_t read_code(const std::filesystem::path& path) { return parse_code(read_file(path)); }
-
-std::string equations_only(const code_t& code)
-{
-    std::string equations = code.equations;
-    extract_assigned(equations);
-    return trimmed(std::regex_replace(equations, std::regex("\\s+"), " "));
-}
 
 // ---- taking settings
 

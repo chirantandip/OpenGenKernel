@@ -3,6 +3,7 @@
 //   MESH_BOUNDARIES = {periodic, reflection, periodic};
 #pragma once
 
+#include <array>
 #include <functional>
 
 #include "code.hpp"
@@ -15,10 +16,7 @@ namespace ogk {
 // for axes that have a halo.
 using boundary_t = std::function<void(ndfield_t& field, int axis)>;
 
-struct boundaries_t
-{
-    boundary_t x, y, z;
-};
+using boundaries_t = std::array<boundary_t, 3>;        // x, y, z
 
 void fill_halo(ndfield_t& field, const boundaries_t& boundaries);
 

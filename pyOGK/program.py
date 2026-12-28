@@ -1,46 +1,62 @@
-"""main.hpp, main.tpp, main.cpp and CMakeLists.txt for one solver: the files in template/ with its constants, fields and launches."""
+"""The program for one solver: the files in template/ with its constants, fields and launches."""
 import pathlib
 from string import Template
 
 TEMPLATES = sorted((pathlib.Path(__file__).parent / "template").iterdir())
 
 
+# ---- what a solver does, for the description in kernel.cl and as statements in main.tpp
+
+def roles(low):
+    """(role, field, ...) for each field; the rate of a field is named with it."""
+    evolved = {e.target for e in low.ddts}
+    for field in low.p.fields:
+        if field in evolved:
+            yield "evolves", field, f"ddt_{field}"
+        else:
+            yield "stores" if field in low.eqs else "given", field
+
+
+def steps(low, specs):
+    """What computing the rates takes, in execution order. A halo is filled as soon as its field has its values."""
+    stored = [s.written for s in specs]
+    for field in low.p.fields:
+        if field not in stored:
+            yield "fill_halo", field
+    for s in specs:
+        yield "launch", s.name, s.written, *s.reads
+        if s.written in low.p.fields:
+            yield "fill_halo", s.written
+
+
+# ---- C++
+
 def lines(items, indent=4):
     return "\n".join(" " * indent + item for item in items)
 
 
-def shape(program, low, name):
-    return "".join(f"[{low.sizes[s]}]" for s in program.tensors.get(name, ()))
+def member(low, name):
+    shape = "".join(f"[{n}]" for n in low.values[name].shape)
+    return f"{'int   ' if name in low.p.size_names else 'real_t'} {name}{shape};"
 
 
-def members(program, low):
-    for n in low.values:
-        yield f"{'int   ' if n in program.size_names else 'real_t'} {n}{shape(program, low, n)};"
+def read(low, name):
+    if name in low.p.size_names:
+        return (f'read_size(assigned, "{name}", constants.{name}, {int(low.values[name])});'
+                "        // the kernels are made for this size")
+    return f'read_constant(assigned, "{name}", constants.{name});'
 
 
-def reads(program, low):
-    for n, value in low.values.items():
-        if n in program.size_names:
-            yield (f'read_size(assigned, "{n}", constants.{n}, {int(value)});'
-                   "        // the kernels are made for this size")
-        else:
-            yield f'read_constant(assigned, "{n}", constants.{n});'
+def comments(low):
+    """Field -> what it is."""
+    text = {"evolves": "evolves", "stores": "stored", "given": "given"}
+    for role, field, *rate in roles(low):
+        yield field, text[role] + (", components sum to 1" if "SUM_TO_ONE" in low.p.properties[field] else "")
+        yield from ((r, f"rate of {field}") for r in rate)
 
 
-def rates(low):
-    return {f"ddt_{e.target}" for e in low.ddts}
-
-
-def role(program, low, field):
-    if field in rates(low):
-        return f"rate of {field.removeprefix('ddt_')}"
-    if field in {e.target for e in low.ddts}:
-        return "evolves" + (", components sum to 1" if "SUM_TO_ONE" in program.properties[field] else "")
-    return "stored" if field in low.eqs else "given"
-
-
-def make(program, low, field):
-    sums, flips = "SUM_TO_ONE" in program.properties.get(field, ()), low.reflections().get(field)
+def make(low, field):
+    sums, flips = "SUM_TO_ONE" in low.p.properties.get(field, ()), low.reflections().get(field)
     arguments = [f'"{field}"', str(low.components[field])]
     if sums or flips:
         arguments.append("true" if sums else "false")
@@ -49,44 +65,28 @@ def make(program, low, field):
     return f"{field}(make_field({', '.join(arguments)}))"
 
 
-def registrations(low):
-    evolved = {e.target for e in low.ddts}
-    for field in low.components:
-        if field in evolved:
-            yield f"evolves({field}, ddt_{field});"
-        elif field in low.eqs:
-            yield f"stores({field});"
-        elif field not in rates(low):
-            yield f"given({field});"
+def statement(step):
+    match step:
+        case "launch", kernel, output, *inputs:
+            return f'launch("{kernel}", {output}, {{{", ".join("&" + i for i in inputs)}}});'
+        case function, *fields:
+            return f"{function}({', '.join(fields)});"
 
 
-def launches(low, specs):
-    """The same order as generic_solver_t::compute_rates."""
-    written = {s.written for s in specs}
-    for field in low.components:
-        if field not in written:
-            yield f"fill_halo({field});"
-    for s in specs:
-        yield f'launch("{s.name}", {s.written}, {{{", ".join("&" + r for r in s.reads)}}});'
-        if s.written not in rates(low):
-            yield f"fill_halo({s.written});"
-
-
-def program_files(program, low, specs, halo, cache_path, package):
+def program_files(low, specs, cache_path, package):
     """File name -> text."""
-    width = max(map(len, low.components)) + 1
+    solver, width, comment = low.p.solver, max(map(len, low.components)) + 1, dict(comments(low))
     parts = dict(
-        solver=program.solver,
+        solver=solver,
         cache_path=cache_path,
         package=package,
-        halo=halo,
-        constant_members=lines(members(program, low)),
-        constant_reads=lines(reads(program, low)),
-        constructor_indent=" " * len(f"inline {program.solver}_t::{program.solver}_t"),
+        constant_members=lines(member(low, n) for n in low.values),
+        constant_reads=lines(read(low, n) for n in low.values),
+        constructor_indent=" " * len(f"inline {solver}_t::{solver}_t"),
         constant_values=",\n".join(f'        {{"{n}", to_tensor(constants.{n})}}' for n in low.values),
-        field_members=lines(f"ndfield_t {f + ';':{width}}        // [{n}], {role(program, low, f)}"
+        field_members=lines(f"ndfield_t {f + ';':{width}}        // [{n}], {comment[f]}"
                             for f, n in low.components.items()),
-        field_makes=",\n".join("    " + make(program, low, f) for f in low.components),
-        field_roles=lines(registrations(low)),
-        launches=lines(launches(low, specs)))
+        field_makes=",\n".join("    " + make(low, f) for f in low.components),
+        field_roles=lines(map(statement, roles(low))),
+        launches=lines(map(statement, steps(low, specs))))
     return {path.name: Template(path.read_text()).substitute(parts) for path in TEMPLATES}

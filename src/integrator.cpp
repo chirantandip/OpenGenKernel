@@ -11,10 +11,12 @@ namespace ogk {
 
 // ---- explicit Euler
 
-void euler(solver_t& solver, real_t dt)
+advance_t euler(solver_t& solver)
 {
-    solver.compute_rates();
-    for (const auto& [value, rate] : solver.evolved()) value += dt * rate;
+    return [&solver](real_t dt) {
+        solver.compute_rates();
+        for (const auto& [value, rate] : solver.evolved()) value += dt * rate;
+    };
 }
 
 // ---- explicit Runge-Kutta
@@ -25,71 +27,53 @@ void euler(solver_t& solver, real_t dt)
 class runge_kutta_t
 {
 public:
-    explicit runge_kutta_t(scheme_t scheme) : scheme_(std::move(scheme)) {}
-
-    void operator()(solver_t& solver, real_t dt)
+    runge_kutta_t(const scheme_t& scheme, solver_t& solver) : scheme_(scheme), solver_(solver)
     {
-        begin(solver);
-        for (size_t i = 0; i < scheme_.weights.size(); ++i) {
-            solver.compute_rates();
-            add_to_mean_rates(solver, scheme_.weights[i]);
-            if (i < scheme_.advances.size()) advance_by_rates(solver, dt * scheme_.advances[i]);
+        for (const auto& [value, rate] : solver.evolved())
+            fields_.push_back({value, rate, zeros_like(value), zeros_like(rate)});
+    }
+
+    void advance(real_t dt)
+    {
+        for (field_t& f : fields_) {
+            copy(f.value, f.start);
+            fill(f.mean_rate, 0);
         }
-        advance_by_mean_rates(solver, dt);
+        for (size_t i = 0; i < scheme_.weights.size(); ++i) {
+            solver_.compute_rates();
+            for (field_t& f : fields_) f.mean_rate += scheme_.weights[i] * f.rate;
+            if (i < scheme_.advances.size())
+                for (field_t& f : fields_) from_start(f, dt * scheme_.advances[i] * f.rate);
+        }
+        for (field_t& f : fields_) from_start(f, dt * f.mean_rate);
     }
 
 private:
-    // Per evolved field: its value before the step, and the weighted sum of its rates.
-    struct work_t
+    struct field_t
     {
-        ndfield_t start;
-        ndfield_t mean_rate;
+        ndfield_t &value, &rate;
+        ndfield_t  start;            // the value before the step
+        ndfield_t  mean_rate;        // the weighted sum of the rates
     };
 
-    scheme_t                             scheme_;
-    std::shared_ptr<std::vector<work_t>> work_;
-    long                                 made_for_ = 0;        // id of the solver `work_` belongs to
+    const scheme_t       scheme_;
+    solver_t&            solver_;
+    std::vector<field_t> fields_;
 
-    void begin(solver_t& solver)
+    static void from_start(field_t& f, const scaled_field_t& change)
     {
-        if (made_for_ != solver.id) allocate(solver);
-        for (size_t f = 0; f < work_->size(); ++f) {
-            copy(solver.evolved()[f].value, (*work_)[f].start);
-            fill((*work_)[f].mean_rate, 0);
-        }
-    }
-
-    void allocate(solver_t& solver)
-    {
-        work_ = std::make_shared<std::vector<work_t>>();
-        for (const auto& [value, rate] : solver.evolved()) work_->push_back({zeros_like(value), zeros_like(rate)});
-        made_for_ = solver.id;
-    }
-
-    void add_to_mean_rates(solver_t& solver, real_t weight)
-    {
-        for (size_t f = 0; f < work_->size(); ++f) (*work_)[f].mean_rate += weight * solver.evolved()[f].rate;
-    }
-
-    void advance_by_rates(solver_t& solver, real_t dt)
-    {
-        for (size_t f = 0; f < work_->size(); ++f) advance_from_start(solver, f, dt * solver.evolved()[f].rate);
-    }
-
-    void advance_by_mean_rates(solver_t& solver, real_t dt)
-    {
-        for (size_t f = 0; f < work_->size(); ++f) advance_from_start(solver, f, dt * (*work_)[f].mean_rate);
-    }
-
-    void advance_from_start(solver_t& solver, size_t f, const scaled_field_t& change)
-    {
-        ndfield_t& value = solver.evolved()[f].value;
-        copy((*work_)[f].start, value);
-        value += change;
+        copy(f.start, f.value);
+        f.value += change;
     }
 };
 
-integrator_t runge_kutta(const scheme_t& scheme) { return runge_kutta_t(scheme); }
+integrator_t runge_kutta(const scheme_t& scheme)
+{
+    return [scheme](solver_t& solver) {
+        const auto method = std::make_shared<runge_kutta_t>(scheme, solver);
+        return [method](real_t dt) { method->advance(dt); };
+    };
+}
 
 const integrator_t rk2 = runge_kutta({.weights = {0.0, 1.0}, .advances = {0.5}});
 const integrator_t rk4 = runge_kutta({.weights = {1.0 / 6, 1.0 / 3, 1.0 / 3, 1.0 / 6}, .advances = {0.5, 0.5, 1.0}});

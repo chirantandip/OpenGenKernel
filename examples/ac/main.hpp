@@ -3,17 +3,17 @@
 
 #include <filesystem>
 
-#include "backend.hpp"
 #include "boundary.hpp"
 #include "code.hpp"
 #include "constants.hpp"
 #include "grid.hpp"
+#include "hpcbackend.hpp"
 #include "ndfield.hpp"
 #include "solver.hpp"
 
 using namespace ogk;        // the library
 
-// The folder with code.code, kernel.cl and kernel.exe, seen from where the program starts.
+// The folder with code.code, kernel.cl and kernel.exe. A relative path begins where the program starts.
 inline const std::filesystem::path cache_path = "examples/ac";
 
 struct constants_t

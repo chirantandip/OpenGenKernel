@@ -1,5 +1,5 @@
-// cahn_hilliard: a program for this solver only. It is yours to edit.
-// ../output/main made it from examples/ch.code, and does not use this copy.
+// cahn_hilliard: a program for this solver only. ../output/main made it, but does
+// not use it. It is yours to edit: an edited file is never overwritten.
 //
 // main.hpp has its constants and fields, main.tpp how they are computed. All the
 // rest is in inc/ and in the library made from src/. CMakeLists.txt shows how to
@@ -8,14 +8,14 @@
 #include <exception>
 #include <iostream>
 
-#include "backend.hpp"
 #include "boundary.hpp"
 #include "cache.hpp"
 #include "code.hpp"
 #include "data.hpp"
 #include "grid.hpp"
+#include "hpcbackend.hpp"
 #include "integrator.hpp"
-#include "iomanager.hpp"
+#include "output.hpp"
 #include "start.hpp"
 
 #include "main.hpp"
@@ -36,14 +36,14 @@ void run()
 
     cahn_hilliard_t solver(constants, mesh, backend, boundaries);
 
+    const advance_t advance = loop.integrator(solver);
     // An interval of 0 means only at the end.
-    const iomanager_t io(data);
     for (progress_t now = start(solver); ; now.advance(loop.dt)) {
         const bool last = loop.stop(solver, now);
-        if (last || now.is_due(loop.ncheck)) io.check(solver, now);
-        if (last || now.is_due(loop.nsave))  io.save(solver, now);
+        if (last || now.is_due(loop.ncheck)) check(solver, now);
+        if (last || now.is_due(loop.nsave))  save(solver, now, data);
         if (last) break;
-        loop.integrator(solver, loop.dt);
+        advance(loop.dt);
     }
 }
 

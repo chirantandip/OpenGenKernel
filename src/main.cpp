@@ -7,17 +7,16 @@
 #include <iostream>
 #include <stdexcept>
 
-#include "backend.hpp"
 #include "boundary.hpp"
 #include "cache.hpp"
 #include "code.hpp"
 #include "constants.hpp"
 #include "data.hpp"
-#include "generator.hpp"
 #include "generic_solver.hpp"
 #include "grid.hpp"
+#include "hpcbackend.hpp"
 #include "integrator.hpp"
-#include "iomanager.hpp"
+#include "output.hpp"
 #include "start.hpp"
 
 using namespace ogk;
@@ -34,18 +33,18 @@ void run(const std::filesystem::path& code_path)
     const std::filesystem::path cache      = take(code.settings, "CACHE_PATH");
     require_all_taken(code.settings);
 
-    update_cache(cache, code, mesh, pystencils);
+    update_cache(cache, code, mesh);
     generic_solver_t solver(read_program(read_file(cache / "kernel.cl")),
                             load_kernels(cache, read_values(code.assigned), mesh, backend), mesh, backend, boundaries);
 
+    const advance_t advance = loop.integrator(solver);
     // An interval of 0 means only at the end.
-    const iomanager_t io(data);
     for (progress_t now = start(solver); ; now.advance(loop.dt)) {
         const bool last = loop.stop(solver, now);
-        if (last || now.is_due(loop.ncheck)) io.check(solver, now);
-        if (last || now.is_due(loop.nsave))  io.save(solver, now);
+        if (last || now.is_due(loop.ncheck)) check(solver, now);
+        if (last || now.is_due(loop.nsave))  save(solver, now, data);
         if (last) break;
-        loop.integrator(solver, loop.dt);
+        advance(loop.dt);
     }
 }
 

@@ -13,10 +13,13 @@
 
 namespace ogk {
 
-// Advances every evolved field of the solver by dt.
-using integrator_t = std::function<void(solver_t& solver, real_t dt)>;
+// Advances every evolved field of one solver by dt.
+using advance_t = std::function<void(real_t dt)>;
 
-void euler(solver_t& solver, real_t dt);
+// Makes it for a solver, with the work fields it needs.
+using integrator_t = std::function<advance_t(solver_t& solver)>;
+
+advance_t euler(solver_t& solver);
 
 // ---- explicit Runge-Kutta
 //

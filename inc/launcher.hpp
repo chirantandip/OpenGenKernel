@@ -1,8 +1,6 @@
-// launcher.hpp: runs kernels: the interface and its OpenCL version.
+// launcher.hpp: runs kernels: what it must offer, and its OpenCL version.
 #pragma once
 
-#include <memory>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -12,43 +10,45 @@
 
 namespace ogk {
 
-// ---- interface
+// ---- what a kernel can be given; any other type does not compile
 
 // A field as a kernel sees it. It must not outlive the buffer.
-struct view_t
+template<class Buffer>
+struct view_of_t
 {
-    const buffer_t* buffer;
-    frame_t         frame;
+    const Buffer* buffer;
+    frame_t       frame;
 };
 
-// Everything a kernel can be given. Any other type does not compile.
-using argument_t = std::variant<view_t, int, real_t, real3_t>;
+template<class Buffer>
+using argument_of_t = std::variant<view_of_t<Buffer>, int, real_t, real3_t>;
 
-class launcher_t
+// ---- what a launcher must offer, for the buffers and kernels of a memory and a compiler
+//
+// launch runs the kernel at every point of a range[0] x range[1] x range[2] grid. It returns
+// at once; launches take effect in the order they are made. wait waits for all of them.
+
+template<class Launcher, class Memory, class Compiler>
+concept is_launcher = requires(Launcher launcher, const typename Compiler::kernel_t& kernel, const index3_t& range,
+                               const std::vector<argument_of_t<typename Memory::buffer_t>>& arguments)
 {
-public:
-    virtual ~launcher_t() = default;
-
-    // Run the kernel at every point of a range[0] x range[1] x range[2] grid.
-    // Returns at once; launches take effect in the order they are made.
-    virtual void launch(const kernel_t& kernel, const index3_t& range, const std::vector<argument_t>& arguments) = 0;
-
-    // Wait until every launch so far has finished.
-    virtual void wait() = 0;
+    launcher.launch(kernel, range, arguments);
+    launcher.wait();
 };
 
 // ---- OpenCL launcher
 
-class opencl_launcher_t : public launcher_t
+class opencl_launcher_t
 {
 public:
-    explicit opencl_launcher_t(std::shared_ptr<const opencl_device_t> on) : on_(std::move(on)) {}
+    explicit opencl_launcher_t(const opencl_device_t& on) : on_(on) {}
 
-    void launch(const kernel_t& kernel, const index3_t& range, const std::vector<argument_t>& arguments) override;
-    void wait() override { on_->queue.finish(); }
+    void launch(const cl::Kernel& kernel, const index3_t& range,
+                const std::vector<argument_of_t<cl::Buffer>>& arguments);
+    void wait() { on_.queue.finish(); }
 
 private:
-    std::shared_ptr<const opencl_device_t> on_;
+    opencl_device_t on_;
 };
 
 }  // namespace ogk

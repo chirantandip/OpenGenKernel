@@ -1,11 +1,12 @@
 // code.hpp: reading a .code file.
 //
-// The file has three kinds of statements:
+// The file has four kinds of statements:
 //   settings         MESH_..., SOLVERLOOP_..., DEVICE_..., DATA_..., CACHE_... and INITFIELD
 //   kernel options   KERNEL_...; only the generator knows what they mean
+//   constants        ASSIGN
 //   the equations    all the rest; the generator turns them into kernels
 // The kernels do not depend on the settings, except on which axes of the mesh have
-// more than one cell. Comments start with # or //.
+// more than one cell, and hardly on the constants (generator.hpp). Comments start with # or //.
 #pragma once
 
 #include <filesystem>
@@ -28,6 +29,8 @@ std::string read_file(const std::filesystem::path& path);
 void write_file(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write);
 void write_file(const std::filesystem::path& path, const std::string& text);
 
+std::string hash_of(const std::string& text);        // to see later whether a text is the same
+
 // ---- a .code file
 
 using settings_t = std::map<std::string, std::string>;       // name -> value, without spaces around it
@@ -35,8 +38,8 @@ using settings_t = std::map<std::string, std::string>;       // name -> value, w
 struct code_t
 {
     std::string text;              // the whole file
-    std::string equations;         // with the ASSIGN statements
-    settings_t  assigned;          // constant -> its value
+    std::string equations;         // without all that follows
+    settings_t  assigned;          // constant -> its ASSIGN value
     settings_t  settings;
     settings_t  kernel_options;
     settings_t  initfields;        // field -> its INITFIELD state
@@ -44,9 +47,6 @@ struct code_t
 
 code_t parse_code(const std::string& text);
 code_t read_code(const std::filesystem::path& path);
-
-// The equations without the ASSIGN statements, however they are spaced.
-std::string equations_only(const code_t& code);
 
 // ---- taking settings: each reader removes its own, so that what is left is a mistake
 

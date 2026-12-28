@@ -1,14 +1,20 @@
 """Parser for the equations of a .code file.
 
-The parser only builds declarations and expression trees; index expansion and discretisation happen in lower.py.
+It only builds declarations and expression trees. indices.py finds the sums, lower.py evaluates the trees.
 """
 import re
+from collections import Counter, namedtuple
 from dataclasses import dataclass, field
 
 import numpy as np
 
-# ---------------------------------------------------------------- AST nodes
 
+class ParseError(Exception):
+    def __init__(self, message, line=None):
+        super().__init__(f"line {line}: {message}" if line else message)
+
+
+# ---------------------------------------------------------------- expression trees
 
 @dataclass(frozen=True, eq=False)
 class Num:
@@ -22,34 +28,16 @@ class Ref:
 
 
 @dataclass(frozen=True, eq=False)
-class Neg:
-    arg: object
-
-
-@dataclass(frozen=True, eq=False)
-class Bin:
-    op: str                       # + - * / POW DOT
-    a: object
-    b: object
-
-
-@dataclass(frozen=True, eq=False)
-class Call:
-    name: str                     # any other operator
+class Op:
+    name: str                     # one of OPERATORS, + - * /, NEG, or ENTRY(DIRECTION[k], entries for x, y, z)
     args: tuple
 
 
 @dataclass(frozen=True, eq=False)
-class Sum:                        # SUM(j, f), or inserted by the index analysis
+class Sum:                        # SUM(j, f), or inserted by indices.py
     index: str
-    n: int                        # size of the index space summed over; None until the index analysis
+    size: int                     # of the index space summed over; None until indices.py fills it in
     arg: object
-
-
-@dataclass(frozen=True, eq=False)
-class Pick:                       # the entry of a list that belongs to an axis
-    axis: object                  # Ref to DIRECTION
-    entries: tuple
 
 
 SPACE = "space"                   # the built-in index space of the axes x, y, z
@@ -62,8 +50,8 @@ OPERATORS = {                     # name -> its arguments
     "SUM": "jf", "POW": "ab", **dict.fromkeys(FUNCTIONS, "f")}
 RESERVED = {*OPERATORS, "DDT", *AXES, SPACE, "IDENTITY", "ROTATION_MATRIX", "LEVI_CIVITA", "SYMMETRIC"}
 
-# ---------------------------------------------------------------- program
 
+# ---------------------------------------------------------------- program
 
 @dataclass
 class Equation:
@@ -82,7 +70,6 @@ class Program:
     tensors: dict = field(default_factory=dict)       # name -> tuple of index spaces
     fields: dict = field(default_factory=dict)        # name -> tuple of index spaces
     properties: dict = field(default_factory=dict)    # field -> set of properties
-    values: dict = field(default_factory=dict)        # constant -> number or nested list
     equations: list = field(default_factory=list)
 
     @property
@@ -103,9 +90,7 @@ TOKEN = re.compile(r"""
   | (?P<op>[-+*/^=(),;\[\]{}])      # ^ only for its error message
 """, re.X)
 
-
-class ParseError(Exception):
-    pass
+Token = namedtuple("Token", "kind value line")        # kind: name, num, op or eof
 
 
 def tokenize(text):
@@ -113,252 +98,162 @@ def tokenize(text):
     while pos < len(text):
         m = TOKEN.match(text, pos)
         if not m:
-            raise ParseError(f"line {line}: unexpected character {text[pos]!r}")
-        kind = m.lastgroup
-        if kind == "num":
-            v = m.group()
-            out.append(("num", float(v) if re.search(r"[.eE]", v) else int(v), line))
-        elif kind in ("name", "op"):
-            out.append((kind, m.group(), line))
-        line += m.group().count("\n")
+            raise ParseError(f"unexpected character {text[pos]!r}", line)
+        value = m.group()
+        if m.lastgroup == "num":
+            out.append(Token("num", float(value) if re.search(r"[.eE]", value) else int(value), line))
+        elif m.lastgroup in ("name", "op"):
+            out.append(Token(m.lastgroup, value, line))
+        line += value.count("\n")
         pos = m.end()
-    out.append(("eof", None, line))
-    return out
+    return out + [Token("eof", None, line)]
 
 
-def rotation_matrix(*degrees):
-    """Turns a vector about x, then about y, then about z. Also in src/constants.cpp."""
-    (cx, cy, cz), (sx, sy, sz) = np.cos(np.radians(degrees)), np.sin(np.radians(degrees))
-    matrix = np.array([[cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
-                       [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
-                       [-sy, cy * sx, cy * cx]])
-    return np.where(abs(matrix) < 1e-12, 0.0, matrix).tolist()        # cos(90 degrees) is exactly 0
-
+# ---------------------------------------------------------------- parser
 
 class Parser:
     def __init__(self, text):
-        self.toks = tokenize(text)
+        self.tokens = tokenize(text)
         self.i = 0
+        self.program = Program()
 
     # -- token helpers
-    def peek(self, k=0):
-        return self.toks[self.i + k]
+    @property
+    def ahead(self):
+        return self.tokens[self.i]
 
     def next(self):
-        t = self.toks[self.i]
         self.i += 1
-        return t
+        return self.tokens[self.i - 1]
 
     def accept(self, value):
-        if self.peek()[1] == value and self.peek()[0] in ("op", "name"):
-            return self.next()
-        return None
+        return self.next() if self.ahead.value == value else None
 
     def expect(self, value):
         t = self.next()
-        if t[1] != value:
-            raise ParseError(f"line {t[2]}: expected {value!r}, got {t[1]!r}")
-        return t
+        if t.value != value:
+            raise ParseError(f"expected {value!r}, got {t.value!r}", t.line)
+
+    def listed(self, start, read, end):
+        """What read() returns for each of the things between start and end, separated by commas."""
+        self.expect(start)
+        out = [read()]
+        while self.accept(","):
+            out.append(read())
+        self.expect(end)
+        return tuple(out)
 
     def name(self):
         t = self.next()
-        if t[0] != "name":
-            raise ParseError(f"line {t[2]}: expected a name, got {t[1]!r}")
-        return t[1]
+        if t.kind != "name":
+            raise ParseError(f"expected a name, got {t.value!r}", t.line)
+        return t.value
 
-    # -- program
-    def program(self):
-        p = Program()
-        while self.peek()[0] != "eof":
-            kw = self.name()
-            if kw == "SOLVER":
+    def free_name(self):
+        line, name = self.ahead.line, self.name()
+        if name in RESERVED:
+            raise ParseError(f"{name} has a meaning in the language, so it cannot be a name", line)
+        return name
+
+    def new_name(self):
+        """The name in a declaration."""
+        line, name = self.ahead.line, self.free_name()
+        if name in self.program.declared:
+            raise ParseError(f"{name} is declared twice", line)
+        return name
+
+    # -- statements
+    def parse(self):
+        while self.ahead.kind != "eof":
+            self.statement()
+        return self.program
+
+    def statement(self):
+        p, line = self.program, self.ahead.line
+        match self.name():
+            case "SOLVER":
                 p.solver = self.name()
-                self.expect(";")
-            elif kw == "SCALAR_t":
-                p.scalars.append(self.new_name(p))
-                self.expect(";")
-            elif kw == "INDEX_t":
-                n = self.new_name(p)
-                self.expect("(")
-                t = self.next()
-                p.index_spaces[n] = t[1]
-                self.expect(")")
-                self.expect(";")
-            elif kw == "TENSOR_t":
-                n = self.new_name(p)
-                p.tensors[n] = self.index_list()
-                self.expect(";")
-            elif kw == "NDFIELD_t":
-                n = self.new_name(p)
-                p.fields[n] = self.index_list() if self.peek()[1] == "[" else ()
-                props = set()
-                if self.accept("("):
-                    props.add(self.name())
-                    while self.accept(","):
-                        props.add(self.name())
-                    self.expect(")")
-                p.properties[n] = props
-                self.expect(";")
-            elif kw == "ASSIGN":
-                n = self.name()
-                if n in p.values:
-                    raise ParseError(f"{n} is assigned twice")
-                self.expect("=")
-                p.values[n] = self.value(p.values)
-                self.expect(";")
-            elif kw == "FUNCTIONAL":
-                raise ParseError("FUNCTIONAL is planned but not implemented yet")
-            elif kw == "SOLVERLOOP":
+            case "SCALAR_t":
+                p.scalars.append(self.new_name())
+            case "INDEX_t":
+                name = self.new_name()
+                p.index_spaces[name], = self.listed("(", lambda: self.next().value, ")")
+            case "TENSOR_t":
+                name = self.new_name()
+                p.tensors[name] = self.listed("[", self.name, "]")
+            case "NDFIELD_t":
+                name = self.new_name()
+                p.fields[name] = self.listed("[", self.name, "]") if self.ahead.value == "[" else ()
+                p.properties[name] = set(self.listed("(", self.name, ")")) if self.ahead.value == "(" else set()
+            case "SOLVERLOOP":
                 self.expect("{")
                 while not self.accept("}"):
                     p.equations.append(self.equation())
-            else:
-                raise ParseError(f"line {self.toks[self.i - 1][2]}: unknown keyword {kw!r}")
-        self.validate(p)
-        return p
-
-    def new_name(self, p):
-        """The name in a declaration."""
-        line, n = self.peek()[2], self.free_name()
-        if n in p.declared:
-            raise ParseError(f"line {line}: {n} is declared twice")
-        return n
-
-    def free_name(self):
-        line, n = self.peek()[2], self.name()
-        if n in RESERVED:
-            raise ParseError(f"line {line}: {n} has a meaning in the language, so it cannot be a name")
-        return n
-
-    def index_list(self):
-        self.expect("[")
-        out = [self.name()]
-        while self.accept(","):
-            out.append(self.name())
-        self.expect("]")
-        return tuple(out)
-
-    # -- values of constants: 0.5, [[1, 0], [0, 1]], {{1, 0}, {0, 1}} or a call; the calls are also in src/constants.cpp
-    def value(self, assigned):
-        for start, end in ("[]", "{}"):
-            if self.accept(start):
-                out = [self.value(assigned)]
-                while self.accept(","):
-                    out.append(self.value(assigned))
-                self.expect(end)
-                return out
-        line = self.peek()[2]
-        if self.accept("IDENTITY"):
-            n, = self.arguments(1, self.number, assigned)
-            if not isinstance(n, int):
-                raise ParseError(f"line {line}: IDENTITY needs a whole number")
-            return np.eye(n).tolist()
-        if self.accept("LEVI_CIVITA"):
-            return [[[(i - j) * (j - k) * (k - i) / 2 for k in range(3)] for j in range(3)] for i in range(3)]
-        if self.accept("ROTATION_MATRIX"):
-            return rotation_matrix(*self.arguments(3, self.number, assigned))
-        if self.accept("SYMMETRIC"):
-            rows, = self.arguments(1, self.value, assigned)
-            if not isinstance(rows, list) or any(not isinstance(row, list) or len(row) != len(rows) - i
-                                                 for i, row in enumerate(rows)):
-                raise ParseError(f"line {line}: SYMMETRIC needs the rows from the diagonal on: [[a, b, c], [d, e], [f]]")
-            return [[rows[min(i, j)][abs(i - j)] for j in range(len(rows))] for i in range(len(rows))]
-        return self.number({})
-
-    def arguments(self, count, read, assigned):
-        self.expect("(")
-        out = [read(assigned)]
-        for _ in range(count - 1):
-            self.expect(",")
-            out.append(read(assigned))
-        self.expect(")")
-        return out
-
-    def number(self, assigned):
-        """A number, or the name of a constant that was assigned one before."""
-        sign = -1 if self.accept("-") else 1
-        t = self.next()
-        x = assigned.get(t[1]) if t[0] == "name" else t[1]
-        if not isinstance(x, (int, float)):
-            raise ParseError(f"line {t[2]}: expected a number, got {t[1]!r}")
-        return sign * x
+                return
+            case "ASSIGN":
+                raise ParseError("expected ASSIGN NAME = VALUE;", line)
+            case "FUNCTIONAL":
+                raise ParseError("FUNCTIONAL is planned but not implemented yet", line)
+            case keyword:
+                raise ParseError(f"unknown keyword {keyword!r}", line)
+        self.expect(";")
 
     def equation(self):
-        line = self.peek()[2]
-        ddt = bool(self.accept("DDT"))
+        line, ddt = self.ahead.line, bool(self.accept("DDT"))
         if ddt:
             self.expect("(")
         target = self.free_name()
-        idx = self.subscripts() if self.peek()[1] == "[" else ()
+        letters = self.subscripts()
         if ddt:
             self.expect(")")
         self.expect("=")
-        rhs = self.entries(line, idx) if self.peek()[1] == "[" else self.expression()
+        rhs = self.entries(line, letters) if self.ahead.value == "[" else self.expression()
         self.expect(";")
-        if any(not isinstance(i, str) or i in AXES for i in idx):
-            raise ParseError(f"line {line}: left-hand side indices must be letters")
-        if len(set(idx)) != len(idx):
-            raise ParseError(f"line {line}: repeated index on the left-hand side")
-        return Equation(target, idx, rhs, ddt, line)
+        if any(not isinstance(i, str) or i in AXES for i in letters):
+            raise ParseError("left-hand side indices must be letters", line)
+        if len(set(letters)) != len(letters):
+            raise ParseError("repeated index on the left-hand side", line)
+        return Equation(target, letters, rhs, ddt, line)
 
     # -- a list as the whole right-hand side: [a, b, c] or [[a, b, c], [...], [...]]
     def entries(self, line, letters):
         """Its last level belongs to the last letter on the left-hand side, the level around it to the one before."""
         def nested():
-            if not self.accept("["):
-                return self.expression()
-            out = [nested()]
-            while self.accept(","):
-                out.append(nested())
-            self.expect("]")
-            return out
+            return self.listed("[", nested, "]") if self.ahead.value == "[" else self.expression()
 
         def depth(level):
-            return 1 + depth(level[0]) if isinstance(level, list) else 0
+            return 1 + depth(level[0]) if isinstance(level, tuple) else 0
 
-        def pick(level, letters):
+        def entry(level, letters):
             if not letters:
-                if isinstance(level, list):
-                    raise ParseError(f"line {line}: the list is not nested evenly")
+                if isinstance(level, tuple):
+                    raise ParseError("the list is not nested evenly", line)
                 return level
-            if not isinstance(level, list) or len(level) != len(AXES):
-                raise ParseError(f"line {line}: a list needs {len(AXES)} entries on every level, for x, y, z")
-            return Pick(Ref(DIRECTION, letters[:1]), tuple(pick(entry, letters[1:]) for entry in level))
+            if not isinstance(level, tuple) or len(level) != len(AXES):
+                raise ParseError(f"a list needs {len(AXES)} entries on every level, for x, y, z", line)
+            return Op("ENTRY", (Ref(DIRECTION, letters[:1]), *(entry(inner, letters[1:]) for inner in level)))
 
         levels = nested()
         if depth(levels) > len(letters):
-            raise ParseError(f"line {line}: the left-hand side needs a letter for each level of the list")
-        return pick(levels, letters[len(letters) - depth(levels):])
-
-    def subscripts(self):
-        self.expect("[")
-        out = []
-        while True:
-            t = self.next()
-            if t[0] not in ("name", "num") or isinstance(t[1], float):
-                raise ParseError(f"line {t[2]}: bad index {t[1]!r}")
-            out.append(t[1])
-            if not self.accept(","):
-                break
-        self.expect("]")
-        return tuple(out)
+            raise ParseError("the left-hand side needs a letter for each level of the list", line)
+        return entry(levels, letters[len(letters) - depth(levels):])
 
     # -- expressions, one function per line of the grammar in doc/language.md
     def expression(self):
-        out = Neg(self.term()) if self.accept("-") else self.term()
-        while op := self.accept("+") or self.accept("-"):
-            out = Bin(op[1], out, self.term())
+        out = Op("NEG", (self.term(),)) if self.accept("-") else self.term()
+        while sign := self.accept("+") or self.accept("-"):
+            out = Op(sign.value, (out, self.term()))
         return out
 
     def term(self):
         out = self.factor()
         while self.accept("*"):
-            out = Bin("*", out, self.factor())
+            out = Op("*", (out, self.factor()))
         if self.accept("/"):
-            out = Bin("/", out, self.factor())
-            if self.peek()[1] in ("*", "/"):
-                raise ParseError(f"line {self.peek()[2]}: more than one factor after a division; "
-                                 "write (a / b) * c or a / (b * c)")
+            out = Op("/", (out, self.factor()))
+            if self.ahead.value in ("*", "/"):
+                raise ParseError("more than one factor after a division; write (a / b) * c or a / (b * c)",
+                                 self.ahead.line)
         return out
 
     def factor(self):
@@ -368,108 +263,112 @@ class Parser:
             self.expect(")")
         elif kind == "num":
             out = Num(value)
-        elif kind == "name" and self.peek()[1] == "(":
+        elif kind == "name" and self.ahead.value == "(":
             out = self.operator(value, line)
         elif kind == "name" and value not in RESERVED:
-            out = Ref(value, self.subscripts() if self.peek()[1] == "[" else ())
-        elif kind == "name" and value in AXES:
+            out = Ref(value, self.subscripts())
+        elif value in AXES:
             out = Ref(value, ())                        # DIFF(f, x)
         elif value == "-":
-            raise ParseError(f"line {line}: put the negative factor in parentheses: a * (-b)")
+            raise ParseError("put the negative factor in parentheses: a * (-b)", line)
         else:
-            raise ParseError(f"line {line}: unexpected {value!r}")
+            raise ParseError(f"unexpected {value!r}", line)
         for old, new in {"^": "POW(a, b) instead of a^b", "DOT": "DOT(u, v) instead of u DOT v"}.items():
-            if self.peek()[1] == old:
-                raise ParseError(f"line {line}: write {new}")
+            if self.ahead.value == old:
+                raise ParseError(f"write {new}", line)
         return out
+
+    def subscripts(self):
+        """[i, j], or nothing."""
+        return self.listed("[", self.subscript, "]") if self.ahead.value == "[" else ()
+
+    def subscript(self):
+        t = self.next()
+        if t.kind not in ("name", "num") or isinstance(t.value, float):
+            raise ParseError(f"bad index {t.value!r}", t.line)
+        return t.value
 
     def operator(self, name, line):
         """NAME(arguments), after the name."""
         if name not in OPERATORS:
             hint = f"; write {name.upper()}" if name.upper() in OPERATORS else ""
-            raise ParseError(f"line {line}: unknown operator {name}{hint}")
-        self.expect("(")
-        args = [self.expression()]
-        while self.accept(","):
-            args.append(self.expression())
-        self.expect(")")
+            raise ParseError(f"unknown operator {name}{hint}", line)
+        args = self.listed("(", self.expression, ")")
         if len(args) != len(OPERATORS[name]):
-            raise ParseError(f"line {line}: expected {name}({', '.join(OPERATORS[name])})")
+            raise ParseError(f"expected {name}({', '.join(OPERATORS[name])})", line)
         if name == "DIFF":
-            return Call(name, (args[0], Ref(DIRECTION, (self.letter(args[1], "DIFF(f, k): k is x, y, z or an index letter", line),))))
+            axis = self.letter(args[1], "DIFF(f, k): k is x, y, z or an index letter", line)
+            return Op(name, (args[0], Ref(DIRECTION, (axis,))))
         if name == "SUM":
-            if isinstance(args[0], Ref) and args[0].name in AXES:
-                raise ParseError(f"line {line}: {args[0].name} is an axis, so SUM needs another letter")
-            return Sum(self.letter(args[0], "SUM(j, f): j is an index letter", line), None, args[1])
+            index = self.letter(args[0], "SUM(j, f): j is an index letter", line)
+            if index in AXES:
+                raise ParseError(f"{index} is an axis, so SUM needs another letter", line)
+            return Sum(index, None, args[1])
         if name == "DERIVATIVE" and not isinstance(args[1], Ref):
-            raise ParseError(f"line {line}: DERIVATIVE(f, X): X is a name such as c[i]")
-        return Bin(name, *args) if name in ("POW", "DOT") else Call(name, tuple(args))
+            raise ParseError("DERIVATIVE(f, X): X is a name such as c[i]", line)
+        return Op(name, args)
 
     @staticmethod
     def letter(node, expected, line):
         if not isinstance(node, Ref) or node.indices:
-            raise ParseError(f"line {line}: {expected}")
+            raise ParseError(expected, line)
         return node.name
 
-    # -- checks
-    @staticmethod
-    def validate(p):
-        for n, s in p.index_spaces.items():
-            if isinstance(s, str) and s not in p.scalars:
-                raise ParseError(f"INDEX_t {n}: size {s} is not a declared SCALAR_t")
-        for n, spaces in list(p.tensors.items()) + list(p.fields.items()):
-            for s in spaces:
-                if s not in p.index_spaces:
-                    raise ParseError(f"{n}: unknown index space {s}")
-        assigned = [e.target for e in p.equations if not e.ddt]
-        evolved = [e.target for e in p.equations if e.ddt]
-        for names in (assigned, evolved):
-            for n in names:
-                if names.count(n) > 1:
-                    raise ParseError(f"{n} is defined twice")
-        for e in p.equations:
-            if e.ddt and e.target not in p.fields:
-                raise ParseError(f"line {e.line}: DDT of undeclared field {e.target}")
-            if not e.ddt and e.target in p.declared - set(p.fields):
-                raise ParseError(f"line {e.line}: {e.target} is a constant and cannot be assigned")
-            if not e.ddt and e.target in evolved:
-                raise ParseError(f"line {e.line}: {e.target} is both assigned and evolved by DDT")
-            if not e.ddt and p.properties.get(e.target):
-                raise ParseError(f"line {e.line}: properties of {e.target} only apply to DDT fields")
-        for n, props in p.properties.items():
-            if props - {"SUM_TO_ONE"}:
-                raise ParseError(f"{n}: unknown property {', '.join(props - {'SUM_TO_ONE'})}")
+
+# ---------------------------------------------------------------- checks
+
+def check(p):
+    for name, size in p.index_spaces.items():
+        if isinstance(size, str) and size not in p.scalars:
+            raise ParseError(f"INDEX_t {name}: size {size} is not a declared SCALAR_t")
+    for name, spaces in {**p.tensors, **p.fields}.items():
+        for unknown in set(spaces) - set(p.index_spaces):
+            raise ParseError(f"{name}: unknown index space {unknown}")
+    for name, properties in p.properties.items():
+        for unknown in properties - {"SUM_TO_ONE"}:
+            raise ParseError(f"{name}: unknown property {unknown}")
+    for (name, _), times in Counter((e.target, e.ddt) for e in p.equations).items():
+        if times > 1:
+            raise ParseError(f"{name} is defined twice")
+    evolved = {e.target for e in p.equations if e.ddt}
+    for e in p.equations:
+        if e.ddt and e.target not in p.fields:
+            raise ParseError(f"DDT of undeclared field {e.target}", e.line)
+        if not e.ddt and e.target in p.declared - set(p.fields):
+            raise ParseError(f"{e.target} is a constant and cannot be assigned", e.line)
+        if not e.ddt and e.target in evolved:
+            raise ParseError(f"{e.target} is both assigned and evolved by DDT", e.line)
+        if not e.ddt and p.properties.get(e.target):
+            raise ParseError(f"properties of {e.target} only apply to DDT fields", e.line)
 
 
 def parse_code(text):
-    return Parser(text).program()
+    program = Parser(text).parse()
+    check(program)
+    return program
 
 
-# ---------------------------------------------------------------- values
+# ---------------------------------------------------------------- constants
 
-def bind(program):
-    """Index-space sizes and constant values, with names and shapes checked."""
-    data = program.values
-    declared = set(program.scalars) | set(program.tensors)
-    if missing := sorted(declared - set(data)):
+def bind(program, constants):
+    """The size of each index space, and an array for each constant, with names and shapes checked.
+
+    constants has the value of each size. Of the others it only tells which entries are zero: those are 0, all others 1.
+    """
+    declared = {*program.scalars, *program.tensors}
+    if missing := sorted(declared - set(constants)):
         raise ParseError(f"no ASSIGN for {', '.join(missing)}")
-    if extra := sorted(set(data) - declared):
+    if extra := sorted(set(constants) - declared):
         raise ParseError(f"ASSIGN to {', '.join(extra)}, which is not a declared constant")
 
-    sizes = {}
-    for space, s in program.index_spaces.items():
-        n = data[s] if isinstance(s, str) else s
-        if not isinstance(n, int) or n < 1:
-            raise ParseError(f"INDEX_t {space}: size must be a positive integer, got {n}")
-        sizes[space] = n
-    values = {}
-    shapes = {n: () for n in program.scalars}
-    shapes |= {n: tuple(sizes[s] for s in spaces) for n, spaces in program.tensors.items()}
-    for n, want in shapes.items():
-        try:
-            values[n] = np.array(data[n], dtype=float)
-        except (ValueError, TypeError):
-            raise ParseError(f"{n} is not a regular array of numbers")
-        if values[n].shape != want:
-            raise ParseError(f"{n} has shape {values[n].shape}, declared {want}")
-    return sizes, values
+    sizes = {space: constants.get(size, size) for space, size in program.index_spaces.items()}
+    for space, size in sizes.items():
+        if not isinstance(size, int) or size < 1:
+            raise ParseError(f"INDEX_t {space}: size must be a positive integer, got {size}")
+    arrays = {}
+    for name in [*program.scalars, *program.tensors]:
+        shape = tuple(sizes[s] for s in program.tensors.get(name, ()))
+        arrays[name] = np.array(constants[name])
+        if arrays[name].shape != shape:
+            raise ParseError(f"{name} has shape {arrays[name].shape}, declared {shape}")
+    return sizes, arrays

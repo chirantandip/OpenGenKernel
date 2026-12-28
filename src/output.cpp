@@ -1,4 +1,4 @@
-#include "iomanager.hpp"
+#include "output.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -47,7 +47,7 @@ static void print_field(const ndfield_t& field)
 
 // ---- all output of one run
 
-void iomanager_t::check(const solver_t& solver, const progress_t& now) const
+void check(const solver_t& solver, const progress_t& now)
 {
     std::printf("step %ld  time %g\n", now.step(), now.time());
     for (const auto& [value, rate] : solver.evolved()) print_field(value);
@@ -55,12 +55,12 @@ void iomanager_t::check(const solver_t& solver, const progress_t& now) const
 
 // Stored fields such as mu are computed first, because they still belong to
 // the previous step.
-void iomanager_t::save(solver_t& solver, const progress_t& now) const
+void save(solver_t& solver, const progress_t& now, const data_t& data)
 {
     solver.compute_rates();
     for (const ndfield_t* field : solver.declared())
-        data_.format.save(data_.file(field->name, now.step(), data_.format.extension), field->name, field->download(),
-                          solver.mesh, now);
+        data.format.save(data.file(field->name, now.step(), data.format.extension), field->name, field->download(),
+                         solver.mesh, now);
 }
 
 }  // namespace ogk

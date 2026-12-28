@@ -1,4 +1,4 @@
-// memory.hpp: device memory: the interface and its OpenCL version.
+// memory.hpp: device memory: what it must offer, and its OpenCL version.
 #pragma once
 
 #define CL_HPP_ENABLE_EXCEPTIONS
@@ -6,8 +6,8 @@
 #define CL_HPP_MINIMUM_OPENCL_VERSION 120
 #include <CL/opencl.hpp>
 
+#include <concepts>
 #include <cstddef>
-#include <memory>
 #include <utility>
 #include <vector>
 
@@ -15,23 +15,16 @@
 
 namespace ogk {
 
-// ---- interface
+// ---- what a memory must offer
+//
+// buffer_t is a block of real_t for the device, freed with the last copy of the object.
 
-// A block of real_t on the device, freed with the object.
-class buffer_t
+template<class Memory>
+concept is_memory = requires(Memory memory, typename Memory::buffer_t buffer, std::vector<real_t> values, size_t count)
 {
-public:
-    virtual ~buffer_t() = default;
-};
-
-class memory_t
-{
-public:
-    virtual ~memory_t() = default;
-
-    virtual std::unique_ptr<buffer_t> allocate(size_t count) = 0;
-    virtual void upload(const std::vector<real_t>& from, buffer_t& to) = 0;
-    virtual void download(const buffer_t& from, std::vector<real_t>& to) = 0;
+    { memory.allocate(count) } -> std::same_as<typename Memory::buffer_t>;
+    memory.upload(std::as_const(values), buffer);
+    memory.download(std::as_const(buffer), values);
 };
 
 // ---- OpenCL device, shared by its memory, compiler and launcher
@@ -49,29 +42,19 @@ struct opencl_device_t
 
 // ---- OpenCL memory
 
-struct opencl_buffer_t : buffer_t
-{
-    cl::Buffer handle;
-
-    explicit opencl_buffer_t(cl::Buffer h) : handle(std::move(h)) {}
-};
-
-inline const cl::Buffer& handle_of(const buffer_t& buffer)
-{
-    return static_cast<const opencl_buffer_t&>(buffer).handle;
-}
-
-class opencl_memory_t : public memory_t
+class opencl_memory_t
 {
 public:
-    explicit opencl_memory_t(std::shared_ptr<const opencl_device_t> on) : on_(std::move(on)) {}
+    using buffer_t = cl::Buffer;
 
-    std::unique_ptr<buffer_t> allocate(size_t count) override;
-    void upload(const std::vector<real_t>& from, buffer_t& to) override;
-    void download(const buffer_t& from, std::vector<real_t>& to) override;
+    explicit opencl_memory_t(const opencl_device_t& on) : on_(on) {}
+
+    buffer_t allocate(size_t count);
+    void     upload(const std::vector<real_t>& from, buffer_t& to);
+    void     download(const buffer_t& from, std::vector<real_t>& to);
 
 private:
-    std::shared_ptr<const opencl_device_t> on_;
+    opencl_device_t on_;
 };
 
 }  // namespace ogk
