@@ -18,15 +18,15 @@ NDFIELD_t phi[phase](SUM_TO_ONE);       // phase fractions, they sum to 1
 # equations
 
 // Free energy density this solver is derived from (for reference):
-//   f = -0.5 * Kappa[a,b] * GRAD(phi[a]) DOT GRAD(phi[b])
-//     + 0.5 * WellHeight[a,b] * phi[a]^2 * phi[b]^2 + BulkEnergy[a] * h(phi[a]),
-//   h(phi) = phi^2 * (3 - 2*phi)
+//   f = -0.5 * Kappa[a,b] * DOT(GRAD(phi[a]), GRAD(phi[b]))
+//     + 0.5 * WellHeight[a,b] * POW(phi[a], 2) * POW(phi[b], 2) + BulkEnergy[a] * h(phi[a]),
+//   h(phi) = POW(phi, 2) * (3 - 2*phi)
 // mu[a], the variational derivative of f by phi[a], is written out term by term below.
 
 SOLVERLOOP
 {
 gradient[a] = Kappa[a,b] * LAPLACIAN(phi[b]);
-well[a]     = 2 * WellHeight[a,b] * phi[a] * phi[b]^2;
+well[a]     = 2 * WellHeight[a,b] * phi[a] * POW(phi[b], 2);
 drive[a]    = 6 * BulkEnergy[a] * phi[a] * (1 - phi[a]);
 
 mu[a]       = gradient[a] + well[a] + drive[a];
@@ -50,7 +50,7 @@ ASSIGN Mobility   = IDENTITY(NumPhases);
 
 MESH_CELLS      = {128, 128, 1};    // an axis with 1 cell is switched off
 MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {128, 128, 1};
-MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, no_flux
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
 
 # time loop
 

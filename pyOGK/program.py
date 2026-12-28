@@ -27,8 +27,12 @@ def reads(program, low):
             yield f'read_constant(assigned, "{n}", constants.{n});'
 
 
+def rates(low):
+    return {f"ddt_{e.target}" for e in low.ddts}
+
+
 def role(program, low, field):
-    if field in {f"ddt_{e.target}" for e in low.ddts}:
+    if field in rates(low):
         return f"rate of {field.removeprefix('ddt_')}"
     if field in {e.target for e in low.ddts}:
         return "evolves" + (", components sum to 1" if "SUM_TO_ONE" in program.properties[field] else "")
@@ -36,8 +40,13 @@ def role(program, low, field):
 
 
 def make(program, low, field):
-    sums = "SUM_TO_ONE" in program.properties.get(field, ())
-    return f'{field}(make_field("{field}", {low.components[field]}{", true" if sums else ""}))'
+    sums, flips = "SUM_TO_ONE" in program.properties.get(field, ()), low.reflections().get(field)
+    arguments = [f'"{field}"', str(low.components[field])]
+    if sums or flips:
+        arguments.append("true" if sums else "false")
+    if flips:
+        arguments.append("{" + ", ".join(f'"{axes}"' for axes in flips) + "}")
+    return f"{field}(make_field({', '.join(arguments)}))"
 
 
 def registrations(low):
@@ -47,7 +56,7 @@ def registrations(low):
             yield f"evolves({field}, ddt_{field});"
         elif field in low.eqs:
             yield f"stores({field});"
-        elif not field.startswith("ddt_"):
+        elif field not in rates(low):
             yield f"given({field});"
 
 
@@ -57,10 +66,9 @@ def launches(low, specs):
     for field in low.components:
         if field not in written:
             yield f"fill_halo({field});"
-    rates = {f"ddt_{e.target}" for e in low.ddts}
     for s in specs:
         yield f'launch("{s.name}", {s.written}, {{{", ".join("&" + r for r in s.reads)}}});'
-        if s.written not in rates:
+        if s.written not in rates(low):
             yield f"fill_halo({s.written});"
 
 

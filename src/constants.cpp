@@ -1,6 +1,7 @@
 #include "constants.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <limits>
 #include <sstream>
@@ -9,16 +10,44 @@ namespace ogk {
 
 // ---- from ASSIGN statements
 
-static int whole_number(const settings_t& assigned, const std::string& text)
+// A number, or the name of a constant that is one.
+template<class Number>
+static Number number_from(const settings_t& assigned, const std::string& text)
 {
+    if (text.starts_with('-')) return -number_from<Number>(assigned, trimmed(text.substr(1)));
     const auto constant = assigned.find(text);
-    return to_number<int>(constant == assigned.end() ? text : constant->second);
+    return to_number<Number>(constant == assigned.end() ? text : constant->second);
 }
 
 static tensor_t identity(int n)
 {
     tensor_t tensor{{n, n}, std::vector<real_t>(static_cast<size_t>(n) * n, 0)};
     for (int i = 0; i < n; ++i) tensor.values[static_cast<size_t>(i) * (n + 1)] = 1;
+    return tensor;
+}
+
+static tensor_t levi_civita()
+{
+    tensor_t tensor{{3, 3, 3}, {}};
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            for (int k = 0; k < 3; ++k) tensor.values.push_back(static_cast<real_t>((i - j) * (j - k) * (k - i) / 2));
+    return tensor;
+}
+
+static tensor_t rotation_matrix(const std::array<double, 3>& degrees)
+{
+    std::array<double, 3> c, s;
+    for (int axis = 0; axis < 3; ++axis) {
+        const double angle = degrees[axis] * std::acos(-1.0) / 180;
+        c[axis] = std::cos(angle);
+        s[axis] = std::sin(angle);
+    }
+    tensor_t tensor{{3, 3}, {}};
+    for (double x : {c[2] * c[1], c[2] * s[1] * s[0] - s[2] * c[0], c[2] * s[1] * c[0] + s[2] * s[0],
+                     s[2] * c[1], s[2] * s[1] * s[0] + c[2] * c[0], s[2] * s[1] * c[0] - c[2] * s[0],
+                     -s[1],       c[1] * s[0],                      c[1] * c[0]})
+        tensor.values.push_back(std::abs(x) < 1e-12 ? 0 : static_cast<real_t>(x));        // cos(90 degrees) is exactly 0
     return tensor;
 }
 
@@ -34,13 +63,37 @@ static tensor_t stacked(const std::vector<tensor_t>& rows)
     return tensor;
 }
 
+static tensor_t tensor_from(const settings_t& assigned, const std::string& text);
+
+static tensor_t symmetric(const settings_t& assigned, const std::vector<std::string>& rows)
+{
+    const size_t n = rows.size();
+    std::vector<std::vector<tensor_t>> matrix(n, std::vector<tensor_t>(n));
+    for (size_t i = 0; i < n; ++i) {
+        const std::vector<std::string> row = to_list(rows[i]);
+        if (row.size() != n - i) throw std::runtime_error("SYMMETRIC needs the rows from the diagonal on");
+        for (size_t j = i; j < n; ++j) matrix[i][j] = matrix[j][i] = tensor_from(assigned, row[j - i]);
+    }
+    std::vector<tensor_t> stacked_rows;
+    for (const std::vector<tensor_t>& row : matrix) stacked_rows.push_back(stacked(row));
+    return stacked(stacked_rows);
+}
+
+static tensor_t tensor_from_call(const settings_t& assigned, const call_t& call)
+{
+    const std::vector<std::string>& arguments = call.arguments;
+    if (call.name == "IDENTITY" && arguments.size() == 1) return identity(number_from<int>(assigned, arguments[0]));
+    if (call.name == "ROTATION_MATRIX" && arguments.size() == 3)
+        return rotation_matrix({number_from<double>(assigned, arguments[0]), number_from<double>(assigned, arguments[1]),
+                                number_from<double>(assigned, arguments[2])});
+    if (call.name == "SYMMETRIC" && arguments.size() == 1) return symmetric(assigned, to_list(arguments[0]));
+    throw std::runtime_error("expected IDENTITY(n), ROTATION_MATRIX(ax, ay, az) or SYMMETRIC(rows)");
+}
+
 static tensor_t tensor_from(const settings_t& assigned, const std::string& text)
 {
-    if (is_call(text)) {
-        const call_t call = to_call(text);
-        if (call.name != "IDENTITY" || call.arguments.size() != 1) throw std::runtime_error("expected IDENTITY(n)");
-        return identity(whole_number(assigned, call.arguments.front()));
-    }
+    if (text == "LEVI_CIVITA") return levi_civita();
+    if (is_call(text)) return tensor_from_call(assigned, to_call(text));
     if (!is_list(text)) return {{}, {to_number<real_t>(text)}};
     std::vector<tensor_t> rows;
     for (const std::string& row : to_list(text)) rows.push_back(tensor_from(assigned, row));

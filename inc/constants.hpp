@@ -21,7 +21,14 @@ struct tensor_t
 
 using values_t = std::map<std::string, tensor_t>;
 
-// ---- from ASSIGN statements: a number, a nested list, or IDENTITY(n)
+// ---- from ASSIGN statements: a number, a nested list, or one of
+//
+//   IDENTITY(n)
+//   ROTATION_MATRIX(ax, ay, az)              turns about x, then y, then z, in degrees
+//   LEVI_CIVITA                              3 x 3 x 3, for cross products
+//   SYMMETRIC([[a, b, c], [d, e], [f]])      the rows from the diagonal on
+//
+// They can also be entries of a list. pyOGK/parse.py reads the same.
 
 tensor_t read_tensor(const settings_t& assigned, const std::string& name);
 values_t read_values(const settings_t& assigned);

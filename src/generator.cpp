@@ -3,9 +3,12 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
+
+#include "code.hpp"
 
 namespace ogk {
 
@@ -65,10 +68,24 @@ static files_t split_files(const std::string& text)
     return files;
 }
 
-files_t pystencils(const std::string& equations, const std::filesystem::path& cache_path)
+static files_t generated(const std::string& equations, const std::string& axes, const std::filesystem::path& cache_path)
 {
     const std::string folder = std::filesystem::absolute(cache_path).lexically_normal();
-    return split_files(run_command({"env", "PYTHONPATH=" OGK_FOLDER, python(), "-m", "pyOGK", equations, folder, OGK_PACKAGE}));
+    return split_files(run_command({"env", "PYTHONPATH=" OGK_FOLDER, python(), "-m", "pyOGK",
+                                    equations, axes, folder, OGK_PACKAGE}));
 }
+
+// The text of the module and its templates.
+static std::string module_text()
+{
+    std::set<std::filesystem::path> paths;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(OGK_FOLDER "/pyOGK"))
+        if (entry.is_regular_file() && entry.path().extension() != ".pyc") paths.insert(entry.path());
+    std::string text;
+    for (const std::filesystem::path& path : paths) text += read_file(path);
+    return text;
+}
+
+const generator_t pystencils{.files = generated, .version = module_text};
 
 }  // namespace ogk

@@ -4,9 +4,9 @@ Steps (doc/language.md, "What the generator derives"):
 
 1. execution order: assignments are sorted by dependency; a cycle is an error;
 2. index analysis: each index letter gets its index space from where it is
-   used; letters not on the left-hand side are summed at the smallest
-   subexpression containing all their uses, term by term in + and -; a single
-   use inside a power, function or divisor is an error, as it is ambiguous;
+   used; letters not on the left-hand side are summed over the smallest
+   product containing all their uses, term by term in + and -; a single use in
+   a term is an error, unless SUM says where the sum is;
 3. expansion: one scalar expression per value of the free indices, with the
    constants as names such as Kappa_0_1 (zero entries drop out here);
 4. discretisation, 2nd order, applied directly to expressions so inlined names
@@ -15,7 +15,8 @@ Steps (doc/language.md, "What the generator derives"):
      DIV(k GRAD(f))      face fluxes, k averaged to half points
                          (k constant: same as k LAPLACIAN(f))
      BIHARMONIC(f)       LAPLACIAN(LAPLACIAN(f))
-     DIFF(f, x), other GRAD/DIV/DOT uses: central differences
+     DIFF(f, x) and DOT(GRAD(f), GRAD(g)): central differences
+   Derivatives along an axis that the mesh does not have are left out;
 5. SUM_TO_ONE: r_i -= (1/N) sum_k r_k on the DDT right-hand side.
 
 An assigned name that is declared as a field is stored: it gets its own
@@ -29,13 +30,12 @@ import numpy as np
 import sympy as sp
 import pystencils as ps
 
-from .parse import FUNCTIONS, Bin, Call, Neg, Num, ParseError, Ref, Sum
+from .parse import AXES, DIRECTION, SPACE, Bin, Call, Neg, Num, ParseError, Pick, Ref, Sum
 
-IDX = sp.symbols("idx_0:3")       # 1/dx, 1/dy, 1/dz
-IDX2 = sp.symbols("idx2_0:3")     # 1/dx^2, ...
-AXIS = {"x": 0, "y": 1, "z": 2}
-FUNCS = {"exp": sp.exp, "log": sp.log, "sqrt": sp.sqrt, "sin": sp.sin, "cos": sp.cos,
-         "tan": sp.tan, "atan": sp.atan, "tanh": sp.tanh, "abs": sp.Abs}
+IDX = sp.symbols("idx_0:3", real=True)        # 1/dx, 1/dy, 1/dz
+IDX2 = sp.symbols("idx2_0:3", real=True)      # 1/dx^2, ...
+FUNCS = {"EXP": sp.exp, "LOG": sp.log, "SQRT": sp.sqrt, "SIN": sp.sin, "COS": sp.cos,
+         "TAN": sp.tan, "ATAN": sp.atan, "TANH": sp.tanh, "ABS": sp.Abs}
 
 
 def entry_name(name, idx):
@@ -52,6 +52,8 @@ def children(node):
         return [node.arg]
     if isinstance(node, Call):
         return list(node.args)
+    if isinstance(node, Pick):
+        return [node.axis, *node.entries]
     return []
 
 
@@ -63,7 +65,11 @@ def refs(node):
 
 
 def letters(node):
-    return {i for r in refs(node) for i in r.indices if isinstance(i, str)}
+    """The index letters in a node, without those that belong to a SUM inside it. x, y, z are no letters."""
+    if isinstance(node, Ref):
+        return {i for i in node.indices if isinstance(i, str) and i not in AXES}
+    found = set().union(*map(letters, children(node)))
+    return found - {node.index} if isinstance(node, Sum) else found
 
 
 def with_children(node, change):
@@ -76,80 +82,55 @@ def with_children(node, change):
         return Sum(node.index, node.n, change(node.arg))
     if isinstance(node, Call):
         return Call(node.name, tuple(change(a) for a in node.args))
+    if isinstance(node, Pick):
+        return Pick(change(node.axis), tuple(change(e) for e in node.entries))
     return node
 
 
-def nonlinear(node, letter):
-    """What makes a sum over the letter inside the node differ from one outside, if anything."""
-    if isinstance(node, Call) and node.name in FUNCTIONS:
-        return node.name
-    if isinstance(node, Bin) and node.op == "^":
-        return "a power"
-    if isinstance(node, Bin) and node.op == "/" and letter in letters(node.b):
-        return "a divisor"
-    return None
-
-
-def insert_sum(node, letter, n, inside=None):
-    """Sum over the letter around the smallest part with all its uses, in each term of + and -."""
+def insert_sum(node, letter, n):
+    """Sum over the letter around the smallest product with all its uses, in each term of + and -."""
     if letter not in letters(node):
         return node
-    if isinstance(node, Ref):
-        if inside and node.indices.count(letter) == 1:
-            raise ParseError(f"index {letter} is used only once inside {inside}, so it is not clear what is summed; "
-                             'see "Indices" in doc/language.md')
+    if isinstance(node, Ref) and node.indices.count(letter) == 1:
+        raise ParseError(f"index {letter} is used only once in a term; write SUM({letter}, ...) if a sum is meant")
+    is_product = not (isinstance(node, Pick) or isinstance(node, Bin) and node.op in "+-")
+    if isinstance(node, Ref) or is_product and sum(letter in letters(c) for c in children(node)) > 1:
         return Sum(letter, n, node)
-    if isinstance(node, Bin) and node.op not in "+-" and letter in letters(node.a) & letters(node.b):
-        return Sum(letter, n, node)
-    inside = nonlinear(node, letter) or inside
-    return with_children(node, lambda child: insert_sum(child, letter, n, inside))
+    return with_children(node, lambda child: insert_sum(child, letter, n))
+
+
+def complete_sums(node, size_of, outside):
+    """Check the letters of the written SUMs, and fill in their sizes. outside: the letters that a SUM cannot have."""
+    if isinstance(node, Sum):
+        if node.index not in letters(node.arg):
+            raise ParseError(f"SUM({node.index}, ...) does not use {node.index}")
+        if node.index in outside:
+            raise ParseError(f"index {node.index} belongs to SUM({node.index}, ...), so it cannot be used outside of it")
+        return Sum(node.index, size_of(node.index), complete_sums(node.arg, size_of, outside | letters(node.arg)))
+    return with_children(node, lambda child: complete_sums(child, size_of, outside))
 
 
 def add_sums(rhs, free, spaces, sizes):
-    for letter in sorted(letters(rhs) - set(free)):
-        rhs = insert_sum(rhs, letter, sizes[spaces[letter]])
+    def size_of(letter):
+        return sizes[spaces[letter]]
+
+    summed = letters(rhs) - set(free)
+    rhs = complete_sums(rhs, size_of, letters(rhs) | set(free))
+    for letter in sorted(summed):
+        rhs = insert_sum(rhs, letter, size_of(letter))
     return rhs
 
 
 # ---------------------------------------------------------------- spatial vectors
 
-def shift(expr, d, s):
-    expr = sp.sympify(expr)
-    acc = expr.atoms(ps.Field.Access)
-    if not acc:
-        return expr
-    off = [0, 0, 0]
-    off[d] = s
-    return expr.subs({a: a.get_shifted(*off) for a in acc}, simultaneous=True)
-
-
-def central(expr, d):
-    return IDX[d] * (shift(expr, d, 1) - shift(expr, d, -1)) / 2
-
-
-def face_div(k, f):
-    """div(k grad f), compact, k averaged to faces."""
-    k, f = sp.sympify(k), sp.sympify(f)
-    out = 0
-    for d in range(3):
-        fp, fm = shift(f, d, 1), shift(f, d, -1)
-        if not k.atoms(ps.Field.Access):
-            out += IDX2[d] * k * (fp - 2 * f + fm)
-        else:
-            kp, km = (k + shift(k, d, 1)) / 2, (k + shift(k, d, -1)) / 2
-            out += IDX2[d] * (kp * (fp - f) - km * (f - fm))
-    return out
-
-
 class Vec:
-    """A spatial vector: sum of coef * GRAD(f) terms plus explicit components."""
+    """A spatial vector: sum of coef * GRAD(f) terms."""
 
-    def __init__(self, flux=(), comps=(0, 0, 0)):
+    def __init__(self, flux):
         self.flux = list(flux)
-        self.comps = [sp.sympify(c) for c in comps]
 
     def __add__(self, o):
-        return Vec(self.flux + o.flux, [a + b for a, b in zip(self.comps, o.comps)])
+        return Vec(self.flux + o.flux)
 
     def __neg__(self):
         return self.scale(-1)
@@ -158,14 +139,51 @@ class Vec:
         return self + (-o)
 
     def scale(self, s):
-        return Vec([(s * c, f) for c, f in self.flux], [s * c for c in self.comps])
+        return Vec([(s * c, f) for c, f in self.flux])
 
-    def components(self):
-        return [self.comps[d] + sum(c * central(f, d) for c, f in self.flux) for d in range(3)]
 
-    def div(self):
-        return (sum(face_div(c, f) for c, f in self.flux)
-                + sum(central(self.comps[d], d) for d in range(3)))
+class Differences:
+    """Finite differences on a mesh with the given axes. Along any other axis nothing changes, so derivatives are 0."""
+
+    def __init__(self, axes):
+        self.axes = [AXES[a] for a in axes]
+        self.shifted = {}
+
+    def shift(self, expr, d, s):
+        key = (expr, d, s)
+        if key not in self.shifted:
+            if variables := [v.name for v in expr.atoms(sp.Dummy)]:
+                raise ParseError(f"DERIVATIVE by {min(variables)}: it is also used in a spatial derivative")
+            off = [0, 0, 0]
+            off[d] = s
+            self.shifted[key] = expr.xreplace({a: a.get_shifted(*off) for a in expr.atoms(ps.Field.Access)})
+        return self.shifted[key]
+
+    def central(self, f, d):
+        if d not in self.axes:
+            return sp.Integer(0)
+        f = sp.sympify(f)
+        return IDX[d] * (self.shift(f, d, 1) - self.shift(f, d, -1)) / 2
+
+    def face_div(self, k, f):
+        """div(k grad f), compact, k averaged to faces."""
+        k, f = sp.sympify(k), sp.sympify(f)
+        out = sp.Integer(0)
+        for d in self.axes:
+            fp, fm = self.shift(f, d, 1), self.shift(f, d, -1)
+            if not k.atoms(ps.Field.Access, sp.Dummy):        # shift reports a Dummy
+                out += IDX2[d] * k * (fp - 2 * f + fm)
+            else:
+                kp, km = (k + self.shift(k, d, 1)) / 2, (k + self.shift(k, d, -1)) / 2
+                out += IDX2[d] * (kp * (fp - f) - km * (f - fm))
+        return out
+
+    def div(self, v):
+        return sum((self.face_div(k, f) for k, f in v.flux), sp.Integer(0))
+
+    def dot(self, u, v):
+        components = [[sum(k * self.central(f, d) for k, f in w.flux) for d in self.axes] for w in (u, v)]
+        return sum((a * b for a, b in zip(*components)), sp.Integer(0))
 
 
 def scalar(v, what):
@@ -186,7 +204,8 @@ class KernelSpec:
 
 
 class Lowering:
-    def __init__(self, program, sizes, values):
+    def __init__(self, program, sizes, values, axes):
+        self.differences = Differences(axes)
         self.p, self.sizes, self.values = program, sizes, values
         self.eqs = {e.target: e for e in program.equations if not e.ddt}
         self.ddts = [e for e in program.equations if e.ddt]
@@ -201,6 +220,8 @@ class Lowering:
         for e in self.ddts:
             self._field(f"ddt_{e.target}", program.fields[e.target])
         self.cache = {}
+        self.variables = {}       # (name, component) -> its symbol while DERIVATIVE differentiates by the name
+        self.varied = frozenset() # the names it currently differentiates by
 
     # -- setup
     def _order(self):
@@ -223,6 +244,10 @@ class Lowering:
         return order
 
     def _decl_spaces(self, name):
+        if name == DIRECTION:
+            return (SPACE,)
+        if name in AXES:
+            raise ParseError(f"{name} is an axis, so it has no value")
         if name in self.p.fields:
             return self.p.fields[name]
         if name in self.p.tensors:
@@ -238,9 +263,8 @@ class Lowering:
     def _analyse(self, e):
         where = f"line {e.line} ({'DDT(' + e.target + ')' if e.ddt else e.target})"
         ls = {}
+        names = self.p.declared | set(self.eqs)
         for r in refs(e.rhs):
-            if r.name in AXIS and not r.indices:
-                continue
             spaces = self._decl_spaces(r.name)
             if len(r.indices) != len(spaces):
                 raise ParseError(f"{where}: {r.name} takes {len(spaces)} indices")
@@ -248,6 +272,11 @@ class Lowering:
                 if isinstance(i, int):
                     if not 0 <= i < self.sizes[s]:
                         raise ParseError(f"{where}: {r.name}[{i}] out of range")
+                elif i in AXES:
+                    if s != SPACE:
+                        raise ParseError(f"{where}: {r.name}[{i}]: {i} is an axis, but this is an index of {s}")
+                elif i in names:
+                    raise ParseError(f"{where}: {i} is a name, so it cannot be an index letter")
                 elif ls.setdefault(i, s) != s:
                     raise ParseError(f"{where}: index {i} used in both {ls[i]} and {s}")
         if e.target in self.p.fields:
@@ -290,19 +319,57 @@ class Lowering:
             return sp.Integer(int(self.values[name]))
         return sp.Symbol(entry_name(name, idx), real=True) if self.values[name][idx] else sp.Integer(0)
 
-    def entries(self, wanted):
-        """Names of the entries, of all constants but the sizes, that are zero (wanted False) or not."""
-        return [entry_name(name, idx) for name, value in self.values.items() if name not in self.p.size_names
-                for idx in np.ndindex(value.shape) if bool(value[idx]) == wanted]
+    def constants(self):
+        """Entry name -> value, for every entry of every constant."""
+        out = {}
+        for name, value in self.values.items():
+            for idx in np.ndindex(value.shape):
+                entry = entry_name(name, idx)
+                if entry in out:
+                    raise ParseError(f"two constants have an entry with the name {entry}; rename one of them")
+                out[entry] = value[idx]
+        return out
+
+    def reflections(self):
+        """Field -> for each component the axes along which a reflection changes its sign, such as xy, or - if none.
+
+        It changes once for each index of the space x, y, z that is the axis. Only fields with such an index are listed.
+        """
+        def flips(spaces, idx):
+            along = [i for s, i in zip(spaces, idx) if s == SPACE]
+            return "".join(a for a, axis in AXES.items() if along.count(axis) % 2) or "-"
+
+        return {name: [flips(spaces, idx) for idx in product(*(range(self.sizes[s]) for s in spaces))]
+                for name, spaces in self.p.fields.items() if SPACE in spaces}
 
     # -- evaluation
+    @staticmethod
+    def at(e, idx):
+        """The numbers that x, y, z and the letters on the left-hand side of e stand for."""
+        return {**AXES, **dict(zip(e.indices, idx))}
+
     def value(self, name, idx):
-        """An inlined name at the given component."""
-        key = (name, idx)
+        """An assigned name at the given component."""
+        key = (name, idx, self.varied)
         if key not in self.cache:
             e = self.eqs[name]
-            self.cache[key] = self.eval(self.rhs[(name, False)], dict(zip(e.indices, idx)))
+            self.cache[key] = self.eval(self.rhs[(name, False)], self.at(e, idx))
         return self.cache[key]
+
+    def derivative(self, f, x, env):
+        """Partial derivative of f by the name x; what f uses is followed until x is reached."""
+        if x.name not in self.p.fields and x.name not in self.eqs:
+            raise ParseError(f"DERIVATIVE by {x.name}, which is not a field or an assigned name")
+        scalar(self.eval(x, env), "DERIVATIVE")
+        outer = self.varied
+        self.varied = outer | {x.name}
+        try:
+            slope = sp.diff(scalar(self.eval(f, env), "DERIVATIVE"), self.eval(x, env))
+        finally:
+            self.varied = outer
+        slope = slope.replace(sp.sign, lambda s: sp.Piecewise((-1, s < 0), (1, s > 0), (0, True)))        # from abs
+        return slope.xreplace({symbol: sp.sympify(self.eval(Ref(name, idx), {}))
+                               for (name, idx), symbol in self.variables.items() if name == x.name})
 
     def eval(self, node, env):
         if isinstance(node, Num):
@@ -310,7 +377,11 @@ class Lowering:
         if isinstance(node, Ref):
             idx = tuple(env[i] if isinstance(i, str) else i for i in node.indices)
             n = node.name
+            if n in self.varied:
+                return self.variables.setdefault((n, idx), sp.Dummy(entry_name(n, idx), real=True))
             if n in self.p.fields:
+                if self.varied and n in self.eqs and sp.sympify(self.value(n, idx)).atoms(sp.Dummy):
+                    raise ParseError(f"DERIVATIVE of the stored field {n}: leave out its declaration, so that it is inlined")
                 return self.ps_fields[n](self._flat(self.p.fields[n], idx))
             if n in self.eqs:
                 return self.value(n, idx)
@@ -334,44 +405,52 @@ class Lowering:
                 return a + b if node.op == "+" else a - b
             if node.op == "*":
                 if va and vb:
-                    raise ParseError("vector * vector: use DOT")
+                    raise ParseError("a product of two spatial vectors is written DOT(u, v)")
                 return a.scale(b) if va else b.scale(a) if vb else a * b
             if node.op == "/":
                 scalar(b, "division")
                 return a.scale(1 / b) if va else a / b
-            if node.op == "^":
-                return scalar(a, "^") ** scalar(b, "^")
+            if node.op == "POW":
+                return scalar(a, "POW") ** scalar(b, "POW")
             if node.op == "DOT":
                 if not (va and vb):
-                    raise ParseError("DOT needs two spatial vectors")
-                return sum(x * y for x, y in zip(a.components(), b.components()))
+                    raise ParseError("DOT needs two whole vectors, such as GRAD(f); for components write u[k] * v[k]")
+                return self.differences.dot(a, b)
         if isinstance(node, Call):
             if node.name == "DIFF":
-                if len(node.args) != 2 or not (isinstance(node.args[1], Ref) and node.args[1].name in AXIS):
-                    raise ParseError("DIFF(f, x|y|z)")
-                return central(scalar(self.eval(node.args[0], env), "DIFF"), AXIS[node.args[1].name])
-            if len(node.args) != 1:
-                raise ParseError(f"{node.name} takes one argument")
+                f, axis = node.args
+                return self.differences.central(scalar(self.eval(f, env), "DIFF"), self.axis(axis, env))
+            if node.name == "DERIVATIVE":
+                return self.derivative(*node.args, env)
             a = self.eval(node.args[0], env)
             if node.name == "GRAD":
                 return Vec([(sp.Integer(1), scalar(a, "GRAD"))])
             if node.name == "DIV":
                 if not isinstance(a, Vec):
-                    raise ParseError("DIV needs a spatial vector")
-                return a.div()
+                    raise ParseError("DIV needs a whole vector, such as k * GRAD(f); for components write DIFF(v[k], k)")
+                return self.differences.div(a)
             if node.name == "LAPLACIAN":
-                return face_div(1, scalar(a, "LAPLACIAN"))
+                return self.differences.face_div(1, scalar(a, "LAPLACIAN"))
             if node.name == "BIHARMONIC":
-                return face_div(1, face_div(1, scalar(a, "BIHARMONIC")))
+                laplacian = self.differences.face_div(1, scalar(a, "BIHARMONIC"))
+                return self.differences.face_div(1, laplacian)
             return FUNCS[node.name](scalar(a, node.name))
+        if isinstance(node, Pick):
+            return self.eval(node.entries[self.axis(node.axis, env)], env)
         raise TypeError(node)
+
+    @staticmethod
+    def axis(node, env):
+        """The number of the axis that DIRECTION[k] stands for."""
+        k, = node.indices
+        return env[k] if isinstance(k, str) else k
 
     # -- kernels
     def _components(self, e):
         """The right-hand side of e, one scalar expression per component."""
         rhs = self.rhs[(e.target, e.ddt)]
         for idx in product(*(range(self.sizes[s]) for s in self.p.fields[e.target])):
-            yield scalar(self.eval(rhs, dict(zip(e.indices, idx))), e.target)
+            yield scalar(self.eval(rhs, self.at(e, idx)), e.target)
 
     def _reads(self, e):
         """Declared fields e refers to, directly or through inlined names."""

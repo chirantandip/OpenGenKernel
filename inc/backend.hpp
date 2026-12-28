@@ -18,7 +18,7 @@ public:
     std::unique_ptr<memory_t>   memory;
     std::unique_ptr<compiler_t> compiler;
     std::unique_ptr<launcher_t> launcher;
-    kernels_t                   field_kernels;        // axpy, copy and fill, for ndfield.hpp
+    kernels_t                   field_kernels;        // axpy, copy, negate and fill, for ndfield.hpp
 
     backend_t(std::unique_ptr<memory_t> m, std::unique_ptr<compiler_t> c, std::unique_ptr<launcher_t> l);
 };

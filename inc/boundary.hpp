@@ -1,6 +1,6 @@
 // boundary.hpp: boundary conditions, chosen for each axis.
 //
-//   MESH_BOUNDARIES = {periodic, no_flux, periodic};
+//   MESH_BOUNDARIES = {periodic, reflection, periodic};
 #pragma once
 
 #include <functional>
@@ -24,8 +24,8 @@ void fill_halo(ndfield_t& field, const boundaries_t& boundaries);
 
 // ---- the conditions
 
-void periodic(ndfield_t& field, int axis);        // what leaves at one end enters at the other
-void no_flux(ndfield_t& field, int axis);         // walls half a spacing outside the last points
+void periodic(ndfield_t& field, int axis);          // what leaves at one end enters at the other
+void reflection(ndfield_t& field, int axis);        // mirrors half a spacing outside the last points
 
 // ---- for writing others
 
@@ -34,9 +34,12 @@ void require_as_many_points_as_halo(const layout_t& layout, int axis);
 // Copy `count` layers across an axis, starting at position `from`, to position `to`.
 void copy_layers(ndfield_t& field, int axis, long from, long to, long count);
 
+// Change the sign of one component in `count` layers across an axis, starting at position `from`.
+void negate_layers(ndfield_t& field, int component, int axis, long from, long count);
+
 // ---- from a .code file
 
-extern options_t<boundary_t> boundary_conditions;        // periodic, no_flux
+extern options_t<boundary_t> boundary_conditions;        // periodic, reflection
 
 boundaries_t read_boundaries(settings_t& settings);
 

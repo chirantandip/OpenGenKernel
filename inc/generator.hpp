@@ -12,10 +12,18 @@ namespace ogk {
 // and the program for this solver only.
 using files_t = std::map<std::string, std::string>;
 
-using generator_t = std::function<files_t(const std::string& equations, const std::filesystem::path& cache_path)>;
+struct generator_t
+{
+    // `axes` as mesh_t::axes gives them. The kernels have no derivatives along the others.
+    std::function<files_t(const std::string& equations, const std::string& axes,
+                          const std::filesystem::path& cache_path)> files;
 
-// Through the Python module pyOGK. The environment variable OGK_PYTHON replaces the Python
+    // Any text that changes when the files it makes may change.
+    std::function<std::string()> version;
+};
+
+// The Python module pyOGK. The environment variable OGK_PYTHON replaces the Python
 // that CMake was given.
-files_t pystencils(const std::string& equations, const std::filesystem::path& cache_path);
+extern const generator_t pystencils;
 
 }  // namespace ogk

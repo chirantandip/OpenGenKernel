@@ -23,6 +23,14 @@ void require_valid(const mesh_t& mesh)
             throw std::invalid_argument("the mesh needs at least 1 cell and a positive spacing on every axis");
 }
 
+std::string mesh_t::axes() const
+{
+    std::string names;
+    for (int axis = 0; axis < 3; ++axis)
+        if (points[axis] > 1) names += "xyz"[axis];
+    return names;
+}
+
 // ---- from a .code file
 
 std::array<std::string, 3> take_axes(settings_t& settings, const std::string& name)

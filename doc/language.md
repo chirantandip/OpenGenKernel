@@ -5,7 +5,12 @@ A `.code` file has two kinds of statements:
 - **the equations**: declarations, the `SOLVERLOOP` block, and the values of the
   constants. The kernels are generated from these.
 - **the settings**: mesh, time loop, initial condition, device and paths. They
-  are read when the program starts and never change the kernels.
+  are read when the program starts. Only one thing in them changes the kernels:
+  which axes of the mesh have more than one cell.
+
+The equations are always written for 3D. The mesh alone decides whether a run is
+1D, 2D or 3D: along an axis with 1 cell all derivatives are zero, and the
+generator leaves them out.
 
 Every statement ends with `;`, except the block `SOLVERLOOP { ... }`. Comments
 start with `//` or `#` and go to the end of the line. Line breaks and spaces do
@@ -31,7 +36,7 @@ ASSIGN Diffusivity = 1.0;
 
 MESH_CELLS      = {64, 64, 1};
 MESH_SPACING    = {1, 1, 1};
-MESH_BOUNDARIES = {periodic, no_flux, periodic};
+MESH_BOUNDARIES = {periodic, reflection, periodic};
 
 SOLVERLOOP_INTEGRATOR = rk2;
 SOLVERLOOP_DT         = 0.1;
@@ -47,7 +52,8 @@ DATA_PATH   = ../output/heat/data;
 CACHE_PATH  = ../output/heat/cache;
 ```
 
-`examples/` has two larger ones, with several components.
+`examples/` has larger ones, with several components: `ch.code`, `ac.code`, and
+`chaniso.code` with an anisotropic surface energy.
 
 ## Declarations
 
@@ -57,9 +63,14 @@ CACHE_PATH  = ../output/heat/cache;
 | `SCALAR_t a;` | a constant number |
 | `INDEX_t comp(n);` | an index space with the values 0 to n-1; `n` is a number or a `SCALAR_t` |
 | `TENSOR_t K[comp, comp];` | a constant with indices |
+| `TENSOR_t R[space, space];` | the same; `space` is built in and stands for the axes x, y, z |
 | `NDFIELD_t T;` | a field with one value per grid point |
 | `NDFIELD_t c[comp];` | a field with one value per grid point and index |
+| `NDFIELD_t v[space];` | a stored spatial vector |
 | `NDFIELD_t c[comp](SUM_TO_ONE);` | the same, for components that sum to 1 |
+
+A name can be declared only once. A few names for constants are not possible,
+because the kernels use them: `w`, `data`, `stride`, `ans` and some longer ones. The generator then asks for another name.
 
 `SUM_TO_ONE` is for fields with one index and a `DDT` equation. The mean of all
 rates at a point is subtracted from each of them, so the sum stays as it is at
@@ -76,8 +87,23 @@ ASSIGN Mobility = IDENTITY(NumComps);           // or IDENTITY(2)
 ```
 
 Values are plain numbers; `1/3` is not possible here. The size of an index space
-must be a whole number. If `IDENTITY` uses a name, that name must be assigned
-before it.
+must be a whole number. Some keywords make common constants:
+
+| Written | Meaning |
+|---|---|
+| `IDENTITY(n)` | n x n identity matrix |
+| `ROTATION_MATRIX(ax, ay, az)` | 3 x 3 matrix that turns a vector about x, then about y, then about z, by angles in degrees |
+| `LEVI_CIVITA` | 3 x 3 x 3; `w[k] = E[k,l,m] * u[l] * v[m];` is then the cross product of u and v |
+| `SYMMETRIC([[a, b, c], [d, e], [f]])` | symmetric matrix from its rows, each from the diagonal on |
+
+The arguments of the first two can be names of constants that were assigned
+before. All of them can be entries of a list, for example one rotation per pair of
+components, with `TENSOR_t Rotation[comp, comp, space, space];`:
+
+```
+ASSIGN Rotation = SYMMETRIC([[IDENTITY(3), ROTATION_MATRIX(0, 0, 45)],
+                                          [IDENTITY(3)]]);
+```
 
 ## Equations
 
@@ -93,10 +119,10 @@ before it.
 | declared as `NDFIELD_t` | **stored**: it gets its own kernel and memory, and is saved |
 | not declared | **inlined**: written into every equation that uses it |
 
-Both give the same result up to rounding. Storing costs memory. It pays off for
-an expression that is differentiated again, such as `mu` in `ch.code`: inlined,
-its kernel would read neighbours two cells away. A spatial vector cannot be
-stored, only inlined.
+Both give the same result up to rounding, with one exception for `reflection`
+(see "Mesh"). Storing costs memory. It pays off for an expression that is
+differentiated again, such as `mu` in `ch.code`: inlined, its kernel would read
+neighbours two cells away. A spatial vector is stored by its components: `NDFIELD_t v[space];` with `v[k] = DIFF(f, k);`.
 
 The order of the equations does not matter. A name can be defined only once, and
 names cannot depend on each other in a circle.
@@ -104,65 +130,153 @@ names cannot depend on each other in a circle.
 A declared field that has no equation stays constant in time. It can be used as
 a coefficient that varies in space, with values from a file (`INITFIELD`).
 
+### Notation
+
+There is one way to write each thing. Only `+ - * /` stand between their
+arguments; everything else is an operator with its name in capitals and its
+arguments in parentheses, such as `POW(a, 2)`. This is the whole grammar:
+
+```
+equation   = target "=" (expression | list) ";"
+target     = name  |  name[letters]  |  DDT(name)  |  DDT(name[letters])
+expression = ["-"] term  { ("+" | "-") term }
+term       = factor { "*" factor } [ "/" factor ]
+factor     = number  |  name  |  name[indices]  |  OPERATOR(arguments)  |  "(" expression ")"
+```
+
+So products come before sums, and parentheses show all the rest:
+
+| Not possible | Write |
+|---|---|
+| `a^2` | `POW(a, 2)` |
+| `a / b * c` | `(a / b) * c` or `a / (b * c)` |
+| `a * -b` | `a * (-b)` |
+
+Each name has one meaning. `x`, `y`, `z` are the axes, and the names of operators
+and keywords are taken; fields, constants and assigned names cannot be called like
+that. An index letter cannot be the name of something else in the same file.
+
 ### Indices
 
 Index letters are not declared. A letter belongs to the index space of the place
 where it is used: `c[i]` puts `i` in `comp`. All uses of a letter in one equation
 must agree. An index can also be a number: `c[0]`.
 
-- A letter on the left-hand side stands for one equation per value.
-- A letter that is only on the right-hand side is **summed**.
+The letters follow Einstein's notation:
 
-The sum covers the smallest part of the expression that has all uses of the
-letter. In sums and differences, each term is summed by itself:
+- A letter on the left-hand side stands for one equation per value.
+- Any other letter that occurs at least twice in a term is **summed**.
+- Any other letter that occurs only once in a term is an error.
+
+The terms are the parts between `+` and `-`, also inside parentheses and
+operators. The sum covers the smallest product that has all uses of the letter:
 
 | Written | Meaning |
 |---|---|
 | `K[i,j] * c[j]` | sum over j of K_ij c_j |
 | `c[j] * c[j]` | sum over j of c_j squared |
-| `1 - c[j]` | 1 minus the sum of all c_j |
+| `K[j,j]` | sum of the diagonal |
+| `EXP(K[j] * c[j])` | the function of the sum |
+| `x[j] * EXP(a[j] * b[j])` | sum over j of x_j exp(a_j b_j) |
 | `c[i] * c[i] * K[i,i]`, with `i` on the left | no sum |
 
-**A summed letter that is used only once inside a power, a function or a divisor
-is an error**, because it is not clear whether the sum is inside or outside.
-Write the one you mean:
+Einstein's notation has no form for the sum over a letter that occurs once, such
+as the total of all components. Only then is `SUM(j, ...)` needed:
 
-| Not clear | Sum outside | Sum inside, with `total = c[j];` |
-|---|---|---|
-| `c[j]^2` | `c[j] * c[j]` | `total^2` |
-| `exp(c[j])` | `e[j]`, with `e[i] = exp(c[i]);` | `exp(total)` |
-| `1 / c[j]` | `r[j]`, with `r[i] = 1 / c[i];` | `1 / total` |
+| Error | Write what you mean |
+|---|---|
+| `1 - c[j]` | `1 - SUM(j, c[j])` |
+| `POW(c[j], 2)` | `c[j] * c[j]`, or `POW(SUM(j, c[j]), 2)` for the square of the total |
+| `EXP(c[j])` | `SUM(j, EXP(c[j]))` or `EXP(SUM(j, c[j]))` |
 
-`total`, `e` and `r` are names of your choice; they need no declaration.
+The letter of a `SUM` belongs to it: it must be used inside, and cannot be used
+outside. Another `SUM` in the same equation can use the same letter.
 
-These are clear, because `j` is used twice: `K[i,j] * c[j]^2` is the sum of K_ij
-times c_j squared, and `exp(K[i,j] * c[j])` is the function of the sum.
+### Axes as indices
+
+A letter can also stand for the axes `x`, `y`, `z`. It gets this meaning from
+`DIFF(f, k)` or from the index space `space`:
+
+| Written | Meaning |
+|---|---|
+| `g[k] = DIFF(f, k);` | component k of the gradient |
+| `DIFF(v[k], k)` | divergence, summed over k |
+| `w[k] = R[k,l] * v[l];` | matrix times vector |
+| `v[z]` | component z; the numbers 0, 1, 2 also work |
+
+A list as the whole right-hand side gives one expression per axis. Its levels
+belong to the last letters on the left-hand side:
+
+```
+v[k]   = [f, 0, -f];
+R[k,l] = [[COS(t), -SIN(t), 0], [SIN(t), COS(t), 0], [0, 0, 1]];
+```
+
+There are always three axes, also on a 2D mesh, where `DIFF(f, z)` is 0.
 
 ### Operators
 
 | Written | Meaning |
 |---|---|
 | `+ - * /` | as usual |
-| `a^b` | power; before `*` and `-`, so `-a^2` is -(a^2); `a^b^c` is a^(b^c) |
-| `exp log sqrt sin cos tan atan tanh abs` | functions of a number at each point |
+| `POW(a, b)` | a to the power b |
+| `EXP LOG SQRT SIN COS TAN ATAN TANH ABS` | functions of the value at each point, such as `EXP(f)` |
+| `SUM(j, f)` | f added up over all values of the index letter j, see "Indices" |
 | `GRAD(f)` | gradient, a spatial vector |
 | `DIV(v)` | divergence of a spatial vector |
 | `LAPLACIAN(f)` | Laplacian |
 | `BIHARMONIC(f)` | Laplacian of the Laplacian |
-| `DIFF(f, x)` | derivative along `x`, `y` or `z` |
-| `u DOT v` | scalar product of two spatial vectors |
+| `DIFF(f, x)` | derivative along `x`, `y`, `z` or the axis of an index letter |
+| `DOT(u, v)` | scalar product of two spatial vectors |
+| `DERIVATIVE(f, X)` | partial derivative of `f` by the name `X`, see below |
 
-`1/2` is one half, not 0. A spatial vector comes from `GRAD`. It can be
-multiplied or divided by a number, added to another vector, and used in `DIV` and
-`DOT`. Operators can be nested, for example `LAPLACIAN(c[i]^3 - LAPLACIAN(c[i]))`.
+`1/2` is one half, not 0. Operators can be nested, for example
+`LAPLACIAN(POW(c[i], 3) - LAPLACIAN(c[i]))`. The coordinates and the time cannot be
+used as values.
 
-The coordinates `x`, `y`, `z` and the time cannot be used as values.
+A spatial vector has two forms, which cannot be mixed:
+
+| | Whole, without an index | By component |
+|---|---|---|
+| gradient | `GRAD(f)` | `DIFF(f, k)` |
+| scalar product | `DOT(GRAD(f), GRAD(g))` | `DIFF(f, k) * DIFF(g, k)` |
+| divergence of a flux | `DIV(M * GRAD(f))` | `DIFF(M * DIFF(f, k), k)` |
+| can be | multiplied or divided by a scalar, added to another one | anything, also stored or given a name |
+
+The two divergences are the same in mathematics, but not in numbers. `DIV` takes
+the fluxes through the faces of a cell, from the nearest neighbours. `DIFF` of
+`DIFF` is a central difference of a central difference: it reads two cells away,
+and does not see a pattern that alternates from cell to cell. For diffusion, use
+`DIV` or `LAPLACIAN`.
+
+### DERIVATIVE
+
+`DERIVATIVE(f, X)` differentiates by a field or by a name assigned in
+`SOLVERLOOP`, with its indices. So only the function itself has to be written:
+
+```
+jump[k]  = DIFF(c, k);
+ncap[k]  = jump[k] / SQRT(jump[l] * jump[l] + Small);
+a        = 1 + Strength * (4 * SUM(k, POW(ncap[k], 4)) - 3);
+well     = POW(c, 2) * POW(1 - c, 2);
+
+bulk     = DERIVATIVE(well, c);             // 2 c (1 - c) (1 - 2 c)
+slope[k] = DERIVATIVE(a, jump[k]);
+```
+
+Names between `f` and `X` are followed: `a` uses `ncap`, which uses `jump`.
+Everything that does not go through `X` is held constant, and so are the other
+components of `X`: they are independent variables, also with `SUM_TO_ONE`.
+
+It is the derivative at one point. If `X` is also used inside `DIFF`, `GRAD` or
+another spatial derivative in `f`, that is an error. Give the gradient a name,
+as `jump` above, and differentiate by that name.
 
 ## What the generator derives
 
 1. **Order.** Equations are sorted, so that each name is computed before it is
    used. Then all time derivatives are computed, from the same state.
-2. **Indices.** Each letter gets its index space, and the sums are added.
+2. **Indices.** Each letter gets its index space, and the sums are found.
 3. **Expansion.** Every component becomes an expression of its own. Entries of
    constants that are zero disappear here.
 4. **Finite differences**, all second order, with spacing h along each axis:
@@ -172,10 +286,10 @@ The coordinates `x`, `y`, `z` and the time cannot be used as values.
    | `LAPLACIAN(f)` | (f[+1] - 2 f[0] + f[-1]) / h^2 |
    | `DIV(k * GRAD(f))` | difference of the fluxes through the two faces of the cell, with k averaged to the face |
    | `BIHARMONIC(f)` | the Laplacian applied twice |
-   | `DIFF`, and `GRAD` in a `DOT` | (f[+1] - f[-1]) / (2 h) |
+   | `DIFF(f, x)`, and `GRAD` in a `DOT` | (f[+1] - f[-1]) / (2 h) |
 
-   The flux form of `DIV` conserves the total amount of the field with
-   periodic and no-flux boundaries.
+   Terms along an axis with 1 cell are left out. The flux form of `DIV` conserves
+   the total amount of the field with periodic and reflecting boundaries.
 5. **`SUM_TO_ONE`.** The mean rate is subtracted.
 6. **Halo.** Its width is the largest distance at which a kernel reads: 0, 1, 2
    or more cells.
@@ -192,12 +306,25 @@ that is set twice, is an error.
 | `MESH_CELLS = {128, 128, 1};` | cells along x, y, z; an axis with 1 cell is switched off |
 | `MESH_SPACING = {1, 1, 1};` | size of a cell |
 | `MESH_SIZE = {128, 128, 1};` | size of the whole mesh |
-| `MESH_BOUNDARIES = {periodic, no_flux, periodic};` | condition for each axis, at both ends |
+| `MESH_BOUNDARIES = {periodic, reflection, periodic};` | condition for each axis, at both ends |
 
 Give exactly two of `MESH_CELLS`, `MESH_SPACING` and `MESH_SIZE`.
 
-`no_flux` mirrors every field in the wall, so its gradient across the wall is
-zero. An axis needs at least as many cells as the halo is wide.
+An axis needs at least as many cells as the halo is wide.
+
+`reflection` puts a mirror at both ends of the axis, half a cell outside the last
+points. What it does to a field depends on the declaration:
+
+| Declared as | In the mirror |
+|---|---|
+| `T`, `c[comp]` | the same, so the gradient across the mirror is zero and there is no flux |
+| `v[space]`, `v[comp, space]` | the component across the mirror changes its sign |
+| `S[space, space]` | the sign changes once for each index that is the axis across the mirror |
+
+Some expressions do not behave like their declaration: a component of a gradient
+stored as a scalar (`s = DIFF(f, x)`), a curl, or a vector in turned crystal axes.
+With `reflection`, do not declare such a name if it is differentiated again. It is
+then inlined, which is always right.
 
 ### Time loop
 

@@ -35,7 +35,11 @@ private:
 real_t largest_magnitude(const ndarray_t& array);        // throws if a value is not finite
 
 // ---- in device memory
-//
+
+// For each component the axes along which a reflection changes its sign, such as
+// {"x", "y", "z"} for a spatial vector. "-", or an empty list, stands for none.
+using flips_t = std::vector<std::string>;
+
 // A new field starts at zero.
 
 class ndfield_t
@@ -44,17 +48,21 @@ public:
     const std::string name;
     const layout_t    layout;
     const bool        sum_to_one;      // the components add up to 1 at every point
+    const flips_t     flips;
     backend_t&        backend;
 
-    ndfield_t(std::string n, const layout_t& l, bool sums_to_one, backend_t& b);
+    ndfield_t(std::string n, const layout_t& l, bool sums_to_one, flips_t f, backend_t& b);
 
     void      upload(const ndarray_t& from) { backend.memory->upload(from.values, *buffer_); }
     ndarray_t download() const;
 
     view_t view() const { return {buffer_.get(), layout.frame()}; }
 
-    // The field seen with `origin` as its point {0, 0, 0}.
-    view_t view_from(const index3_t& origin) const { return {buffer_.get(), layout.frame().moved_to(origin)}; }
+    // The field seen with `origin` as its point {0, 0, 0} and `component` as its first one.
+    view_t view_from(const index3_t& origin, int component = 0) const
+    {
+        return {buffer_.get(), layout.frame().moved_to(origin, component)};
+    }
 
 private:
     std::unique_ptr<buffer_t> buffer_;
@@ -83,5 +91,8 @@ void copy(const ndfield_t& from, ndfield_t& to);
 // the same component count.
 void copy(const ndfield_t& from, const index3_t& from_point, ndfield_t& to, const index3_t& to_point,
           const index3_t& range);
+
+// Change the sign of one component in a block of `range` points.
+void negate(ndfield_t& field, int component, const index3_t& point, const index3_t& range);
 
 }  // namespace ogk

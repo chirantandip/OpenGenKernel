@@ -106,7 +106,7 @@ its options are listed by name in a table:
 | Choice | Type | Options now |
 |---|---|---|
 | time integration | `integrator_t` | `euler`, `rk2`, `rk4` |
-| boundary condition | `boundary_t` | `periodic`, `no_flux` |
+| boundary condition | `boundary_t` | `periodic`, `reflection` |
 | initial condition | `initfield_t` | `noise`, or a saved field |
 | output | `data_format_t` | `vti`, `png` |
 | compression | `compressor_t` | `gzip`, `lz4`, `lzma` |

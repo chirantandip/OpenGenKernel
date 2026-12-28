@@ -57,7 +57,8 @@ void for_each_point(const index3_t& points, Visit&& visit)
 
 // ---- the mesh
 //
-// Uniform spacing. An axis with one point is switched off.
+// Uniform spacing. An axis with one point is switched off, so the mesh alone
+// decides whether a solver is 1D, 2D or 3D.
 
 struct mesh_t
 {
@@ -65,6 +66,8 @@ struct mesh_t
     real3_t  spacing;
 
     real3_t inverse_spacing() const { return {1 / spacing[0], 1 / spacing[1], 1 / spacing[2]}; }
+
+    std::string axes() const;        // the ones that are not switched off, such as "xy"
 };
 
 void require_valid(const mesh_t& mesh);
@@ -93,8 +96,8 @@ struct frame_t
         return origin + p[0] * stride[0] + p[1] * stride[1] + p[2] * stride[2] + component;
     }
 
-    // The same field, with `p` as its new point {0, 0, 0}.
-    frame_t moved_to(const index3_t& p) const { return {stride, offset(p)}; }
+    // The same field, with `p` as its new point {0, 0, 0} and `component` as its first one.
+    frame_t moved_to(const index3_t& p, int component = 0) const { return {stride, offset(p, component)}; }
 };
 
 struct layout_t

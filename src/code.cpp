@@ -37,7 +37,7 @@ void write_file(const std::filesystem::path& path, const std::string& text)
 // Move every `name = value;` out of `text`, where `name` is a pattern with one group.
 static settings_t extract(std::string& text, const std::string& name)
 {
-    const std::regex statement("\\b" + name + "\\s*=\\s*([^;]*);");
+    const std::regex statement("\\b" + name + "\\s*=\\s*([^;]*?)\\s*;");
     settings_t found;
     for (std::sregex_iterator match(text.begin(), text.end(), statement), end; match != end; ++match)
         if (!found.emplace((*match)[1], (*match)[2]).second)
@@ -108,8 +108,8 @@ std::vector<std::string> split(const std::string& text, char separator)
     std::vector<std::string> parts{""};
     int depth = 0;
     for (char c : text) {
-        if (c == '[' || c == '{') ++depth;
-        if (c == ']' || c == '}') --depth;
+        if (c == '[' || c == '{' || c == '(') ++depth;
+        if (c == ']' || c == '}' || c == ')') --depth;
         if (c == separator && depth == 0) parts.emplace_back();
         else parts.back() += c;
     }

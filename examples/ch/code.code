@@ -18,7 +18,7 @@ NDFIELD_t mu[comp];                 // chemical potentials; declared, so stored 
 # equations
 
 // Free energy density this solver is derived from (for reference):
-//   f = WellHeight * c[i]^2 * (1 - c[i])^2 + 0.5 * Kappa[i,j] * GRAD(c[i]) DOT GRAD(c[j])
+//   f = WellHeight * POW(c[i], 2) * POW(1 - c[i], 2) + 0.5 * Kappa[i,j] * DOT(GRAD(c[i]), GRAD(c[j]))
 // mu[i], the variational derivative of f by c[i], is written out term by term below.
 
 SOLVERLOOP
@@ -45,7 +45,7 @@ ASSIGN Mobility   = IDENTITY(NumComps);
 
 MESH_CELLS      = {128, 128, 1};    // an axis with 1 cell is switched off
 MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {128, 128, 1};
-MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, no_flux
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
 
 # time loop
 

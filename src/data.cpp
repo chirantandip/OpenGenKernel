@@ -372,7 +372,7 @@ std::filesystem::path data_t::file(const std::string& field, long step, const st
 
 data_t read_data(settings_t& settings)
 {
-    return {.folder = trimmed(take(settings, "DATA_PATH")),
+    return {.folder = take(settings, "DATA_PATH"),
             .format = read_format(take(settings, "DATA_FORMAT"))};
 }
 

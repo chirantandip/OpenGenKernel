@@ -3,7 +3,8 @@
 // The file has two kinds of statements:
 //   settings       MESH_..., SOLVERLOOP_..., DEVICE_..., DATA_..., CACHE_... and INITFIELD
 //   the equations  all the rest; the generator turns them into kernels
-// So the kernels do not depend on the settings. Comments start with # or //.
+// The kernels do not depend on the settings, except on which axes of the mesh have
+// more than one cell. Comments start with # or //.
 #pragma once
 
 #include <filesystem>
@@ -28,7 +29,7 @@ void write_file(const std::filesystem::path& path, const std::string& text);
 
 // ---- a .code file
 
-using settings_t = std::map<std::string, std::string>;       // name -> value, as written
+using settings_t = std::map<std::string, std::string>;       // name -> value, without spaces around it
 
 struct code_t
 {

@@ -31,12 +31,12 @@ void run(const std::filesystem::path& code_path)
     const boundaries_t          boundaries = read_boundaries(code.settings);
     const solverloop_t          loop       = read_solverloop(code.settings);
     const start_t               start      = from_initfields(code.initfields, data);
-    const std::filesystem::path cache      = trimmed(take(code.settings, "CACHE_PATH"));
+    const std::filesystem::path cache      = take(code.settings, "CACHE_PATH");
     require_all_taken(code.settings);
 
-    update_cache(cache, code, pystencils);
+    update_cache(cache, code, mesh, pystencils);
     generic_solver_t solver(read_program(read_file(cache / "kernel.cl")),
-                            load_kernels(cache, read_values(code.assigned), backend), mesh, backend, boundaries);
+                            load_kernels(cache, read_values(code.assigned), mesh, backend), mesh, backend, boundaries);
 
     // An interval of 0 means only at the end.
     const iomanager_t io(data);

@@ -14,7 +14,7 @@ namespace ogk {
 
 static std::string hash_of(const std::string& text) { return std::to_string(std::hash<std::string>{}(text)); }
 
-// ---- what the kernels depend on: the equations, the sizes, and which entries are zero
+// ---- what the kernels depend on: the generator, the equations, the axes, the sizes, and which entries are zero
 
 static std::set<std::string> sizes_in(const std::string& equations)
 {
@@ -25,10 +25,10 @@ static std::set<std::string> sizes_in(const std::string& equations)
     return sizes;
 }
 
-static std::string structure_of(const code_t& code)
+static std::string structure_of(const code_t& code, const mesh_t& mesh, const generator_t& generator)
 {
     std::ostringstream text;
-    text << equations_only(code);
+    text << generator.version() << "\n" << equations_only(code) << "\naxes " << mesh.axes();
     const std::set<std::string> sizes = sizes_in(code.equations);
     for (const auto& [name, tensor] : read_values(code.assigned)) {
         text << "\n" << name;
@@ -97,12 +97,14 @@ static bool has_all_files(const std::filesystem::path& folder)
                        [&](const char* name) { return std::filesystem::exists(folder / name); });
 }
 
-void update_cache(const std::filesystem::path& folder, const code_t& code, const generator_t& generator)
+void update_cache(const std::filesystem::path& folder, const code_t& code, const mesh_t& mesh,
+                  const generator_t& generator)
 {
     records_t records = read_records(folder / "cache.txt");
-    const std::string structure = hash_of(structure_of(code));
+    const std::string structure = hash_of(structure_of(code, mesh, generator));
     if (records["structure"] != structure || !has_all_files(folder)) {
-        for (const auto& [name, text] : generator(code.equations, folder)) replace_file(folder / name, text, records);
+        for (const auto& [name, text] : generator.files(code.equations, mesh.axes(), folder))
+            replace_file(folder / name, text, records);
         records["structure"] = structure;
         std::cout << "generated " << (folder / "kernel.cl").string() << "\n";
     }
@@ -122,16 +124,27 @@ static void require_zeros(const std::vector<std::string>& zeros, const values_t&
                                          "so they do not use it; generate them again");
 }
 
-kernels_t make_kernels(const std::string& source, const values_t& values, backend_t& backend,
+static void require_axes(const std::string& axes, const mesh_t& mesh)
+{
+    for (char axis : mesh.axes())
+        if (axes.find(axis) == std::string::npos)
+            throw std::runtime_error(std::string("the kernels were generated for a mesh with one cell along ") + axis +
+                                     "; generate them again");
+}
+
+kernels_t make_kernels(const std::string& source, const values_t& values, const mesh_t& mesh, backend_t& backend,
                        const std::filesystem::path& compiled)
 {
-    require_zeros(read_program(source).zeros, values);
+    const program_t program = read_program(source);
+    require_zeros(program.zeros, values);
+    require_axes(program.axes, mesh);
     return backend.compiler->compile(defines(values) + source, compiled);
 }
 
-kernels_t load_kernels(const std::filesystem::path& folder, const values_t& values, backend_t& backend)
+kernels_t load_kernels(const std::filesystem::path& folder, const values_t& values, const mesh_t& mesh,
+                       backend_t& backend)
 {
-    return make_kernels(read_file(folder / "kernel.cl"), values, backend, folder / "kernel.exe");
+    return make_kernels(read_file(folder / "kernel.cl"), values, mesh, backend, folder / "kernel.exe");
 }
 
 }  // namespace ogk

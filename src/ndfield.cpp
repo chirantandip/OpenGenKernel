@@ -24,8 +24,13 @@ real_t largest_magnitude(const ndarray_t& array)
 
 // ---- in device memory
 
-ndfield_t::ndfield_t(std::string n, const layout_t& l, bool sums_to_one, backend_t& b)
-:   name(std::move(n)), layout(l), sum_to_one(sums_to_one), backend(b), buffer_(b.memory->allocate(l.size()))
+ndfield_t::ndfield_t(std::string n, const layout_t& l, bool sums_to_one, flips_t f, backend_t& b)
+:   name(std::move(n)),
+    layout(l),
+    sum_to_one(sums_to_one),
+    flips(std::move(f)),
+    backend(b),
+    buffer_(b.memory->allocate(l.size()))
 {
     upload(ndarray_t(layout));
 }
@@ -39,7 +44,7 @@ ndarray_t ndfield_t::download() const
 
 ndfield_t zeros_like(const ndfield_t& field)
 {
-    return ndfield_t(field.name, field.layout, field.sum_to_one, field.backend);
+    return ndfield_t(field.name, field.layout, field.sum_to_one, field.flips, field.backend);
 }
 
 // ---- arithmetic
@@ -59,6 +64,12 @@ void copy(const ndfield_t& from, const index3_t& from_point, ndfield_t& to, cons
 }
 
 void copy(const ndfield_t& from, ndfield_t& to) { copy(from, {0, 0, 0}, to, {0, 0, 0}, to.layout.points); }
+
+void negate(ndfield_t& field, int component, const index3_t& point, const index3_t& range)
+{
+    field.backend.launcher->launch(*field.backend.field_kernels.at("negate"), range,
+                                   {field.view_from(point, component)});
+}
 
 void fill(ndfield_t& field, real_t value)
 {

@@ -5,7 +5,7 @@
 
 namespace ogk {
 
-// ---- the three kernels that field operations are built from
+// ---- the four kernels that field operations are built from
 //
 // They use the names in the prelude (compiler.cpp).
 
@@ -24,6 +24,13 @@ __kernel void copy(__global const real_t* source, const long4 source_frame,
 {
     const long from = offset_of(source_frame, this_point()), to = offset_of(target_frame, this_point());
     for (int l = 0; l < components; ++l) target[to + l] = source[from + l];
+}
+
+// the first component = -itself
+__kernel void negate(__global real_t* target, const long4 target_frame)
+{
+    const long at = offset_of(target_frame, this_point());
+    target[at] = -target[at];
 }
 
 // every component = value

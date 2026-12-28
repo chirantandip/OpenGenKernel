@@ -29,6 +29,8 @@ void run()
     const solverloop_t loop       = read_solverloop(code.settings);
     const start_t      start      = from_initfields(code.initfields, data);
     const constants_t  constants  = read_constants(code.assigned);
+    take(code.settings, "CACHE_PATH");        // only ../output/main uses it
+    require_all_taken(code.settings);
 
     cahn_hilliard_t solver(constants, mesh, backend, boundaries);
 

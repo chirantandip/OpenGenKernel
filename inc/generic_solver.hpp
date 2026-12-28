@@ -2,8 +2,11 @@
 //
 // pyOGK writes the description; a handwritten kernel.cl needs it too:
 //   //@ halo N
+//   //@ axes xy                          axes with derivatives; without this line: xyz
 //   //@ zero NAME...                      entries of constants that the kernels leave out
 //   //@ field NAME COMPONENTS [SUM_TO_ONE]
+//   //@ reflect FIELD AXES...            for each component, the axes along which a reflection
+//                                        changes its sign, or -; without this line: none
 //   //@ evolve FIELD RATE
 //   //@ kernel NAME OUTPUT INPUT...       in execution order
 #pragma once
@@ -42,8 +45,10 @@ struct stage_t
 struct program_t
 {
     long                      halo = 0;        // points a kernel reads beyond its own
+    std::string               axes = "xyz";
     std::vector<std::string>  zeros;
     std::vector<field_info_t> fields;
+    std::map<std::string, flips_t> flips;      // of the fields that have some
     std::vector<evolution_t>  evolutions;
     std::vector<stage_t>      stages;          // in execution order
 };

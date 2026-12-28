@@ -46,7 +46,7 @@ protected:
 
     // ---- for the constructor: create the fields and say what they are
 
-    ndfield_t make_field(const std::string& name, int components, bool sum_to_one = false);
+    ndfield_t make_field(const std::string& name, int components, bool sum_to_one = false, const flips_t& flips = {});
 
     void evolves(ndfield_t& value, ndfield_t& rate) { evolved_.push_back({value, rate}); }
     void stores(ndfield_t& field) { stored_.push_back(&field); }        // computed by a kernel

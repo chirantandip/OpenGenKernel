@@ -39,13 +39,22 @@ static stage_t read_stage(std::istream& words)
     return stage;
 }
 
+static void read_flips(std::istream& words, program_t& program)
+{
+    std::string field;
+    words >> field;
+    program.flips[field] = read_names(words);
+}
+
 static void read_entry(std::istream& words, program_t& program)
 {
     std::string kind;
     words >> kind;
     if (kind == "halo") words >> program.halo;
+    else if (kind == "axes") words >> program.axes;
     else if (kind == "zero") program.zeros = read_names(words);
     else if (kind == "field") program.fields.push_back(read_field(words));
+    else if (kind == "reflect") read_flips(words, program);
     else if (kind == "evolve") program.evolutions.push_back(read_evolution(words));
     else if (kind == "kernel") program.stages.push_back(read_stage(words));
     else throw std::runtime_error("unknown entry in the description of the kernels: " + kind);
@@ -78,7 +87,8 @@ generic_solver_t::generic_solver_t(const program_t& program, kernels_t kernels, 
 void generic_solver_t::make_fields()
 {
     for (const auto& [name, components, sum_to_one] : program_.fields)
-        fields_.emplace(name, make_field(name, components, sum_to_one));
+        fields_.emplace(name, make_field(name, components, sum_to_one,
+                                         program_.flips.contains(name) ? program_.flips.at(name) : flips_t{}));
 }
 
 void generic_solver_t::name_roles()

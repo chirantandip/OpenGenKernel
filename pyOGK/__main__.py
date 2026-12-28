@@ -1,8 +1,9 @@
 """Writes the generated files to stdout.
 
-    python -m pyOGK EQUATIONS CACHE_PATH PACKAGE
+    python -m pyOGK EQUATIONS AXES CACHE_PATH PACKAGE
 
-pystencils() in src/generator.cpp calls this. PACKAGE is the build folder of the
+pystencils() in src/generator.cpp calls this. AXES are the axes of the
+mesh with more than one cell, such as xy. PACKAGE is the build folder of the
 library, for the CMakeLists.txt in the cache folder.
 """
 import sys

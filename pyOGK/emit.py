@@ -16,7 +16,12 @@ import re
 
 import sympy as sp
 
+from .parse import ParseError
+
 AXES = "xyz"
+# The names in the prelude and in the kernels below. A constant is a macro, so it would replace them.
+OWN_NAMES = {"x", "y", "z", "w", "xyz", "data", "stride", "inv_dxyz", "real_t", "real3", "long3", "long4", "stencil_t",
+             "this_point", "offset_of", "stencil_at"}
 
 
 def _split_top(s, sep=","):
@@ -132,8 +137,19 @@ def point_body(c_src, func, constants):
     return lines
 
 
+def _require_distinct(names, constants):
+    """names: the ones that a point function declares."""
+    for n in names:
+        if names.count(n) > 1:
+            raise ParseError(f"two things in a kernel would have the name {n}; rename a field")
+    if clash := sorted((OWN_NAMES | set(names)) & set(constants)):
+        raise ParseError(f"the kernels use the name {clash[0]} themselves; rename that constant")
+
+
 def kernel(c_src, name, written, reads, constants):
     """OpenCL source of one kernel. `constants` are the names it may use without declaring them."""
+    body = point_body(c_src, name, constants)
+    _require_distinct(["ans", *reads, *re.findall(r"^const \w+ (\w+) =", "\n".join(body), re.M)], constants)
     point_args = ["__global real_t* restrict ans"] + [f"const stencil_t {f}" for f in reads]
     args = (["const real3 inv_dxyz_", f"__global real_t* restrict {written}", f"const long4 {written}_frame_"]
             + [a for f in reads for a in (f"__global const real_t* restrict {f}", f"const long4 {f}_frame_")])
@@ -141,6 +157,6 @@ def kernel(c_src, name, written, reads, constants):
              + [f"stencil_at({f}, {f}_frame_, this_point(), inv_dxyz_)" for f in reads])
     return "\n".join([
         f"static inline void {name}_point(", "    " + ",\n    ".join(point_args) + ")", "{",
-        *("    " + ln for ln in point_body(c_src, name, constants)), "}", "",
+        *("    " + ln for ln in body), "}", "",
         f"__kernel void {name}(", "    " + ",\n    ".join(args) + ")", "{",
         f"    {name}_point(", "        " + ",\n        ".join(calls) + ");", "}", ""])

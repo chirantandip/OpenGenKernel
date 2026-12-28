@@ -24,7 +24,7 @@ inline values_t values_of(const constants_t& constants)
 
 inline cahn_hilliard_t::cahn_hilliard_t(const constants_t& constants, const mesh_t& mesh, backend_t& backend,
                                         const boundaries_t& boundaries)
-:   solver_t(load_kernels(cache_path, values_of(constants), backend), /*halo*/ 1, mesh, backend, boundaries),
+:   solver_t(load_kernels(cache_path, values_of(constants), mesh, backend), /*halo*/ 1, mesh, backend, boundaries),
     c(make_field("c", 4, true)),
     mu(make_field("mu", 4)),
     ddt_c(make_field("ddt_c", 4))

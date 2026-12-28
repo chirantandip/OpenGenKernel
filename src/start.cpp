@@ -78,14 +78,14 @@ static initfield_t noise(const std::vector<std::string>& arguments)
 
 options_t<initfield_maker_t> initfield_states{{"noise", noise}};
 
-static initfield_t read_initfield(const std::string& field, const std::string& value, const data_t& data)
+static initfield_t read_initfield(const std::string& field, const std::string& state, const data_t& data)
 {
-    const std::string step = "SOLVERLOOP_STEP:", text = trimmed(value);
-    if (text.starts_with(step))
-        return from_file(data.file(field, to_number<long>(text.substr(step.size())), ".vti"));
-    if (!is_call(text)) return from_file(text);
-    const call_t state = to_call(text);
-    return choose(initfield_states, state.name)(state.arguments);
+    const std::string step = "SOLVERLOOP_STEP:";
+    if (state.starts_with(step))
+        return from_file(data.file(field, to_number<long>(state.substr(step.size())), ".vti"));
+    if (!is_call(state)) return from_file(state);
+    const auto [name, arguments] = to_call(state);
+    return choose(initfield_states, name)(arguments);
 }
 
 // Fields that were saved must all be from the same step.

@@ -10,7 +10,8 @@ mu[i]     = 2 * WellHeight * c[i] * (1 - c[i]) * (1 - 2*c[i]) - Kappa[i,j] * LAP
 DDT(c[i]) = DIV(Mobility[i,j] * GRAD(mu[j]));
 ```
 
-`examples/` has two complete files: `ch.code` (Cahn-Hilliard) and `ac.code` (Allen-Cahn).
+`examples/` has three complete files: `ch.code` (Cahn-Hilliard), `ac.code` (Allen-Cahn) and
+`chaniso.code` (Cahn-Hilliard with a different surface energy anisotropy for each interface).
 The folders `examples/ch/` and `examples/ac/` have the C++ programs generated from them.
 
 | Document | Content |
