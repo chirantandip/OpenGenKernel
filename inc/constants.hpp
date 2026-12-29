@@ -35,6 +35,14 @@ values_t read_values(const settings_t& assigned);
 
 // ---- for the kernels
 
+// What the generated kernels rely on. A single number is 0 if it is zero, else 1. With indices, 0, 1 and -1 are these
+// values; the other entries have a number from 2 on, the same for entries of equal size, and negative if the
+// sign is not the one of the first of them.
+std::vector<int> pattern_of(const tensor_t& tensor);
+
+// Whether the values still have the equal entries, zeros and ones of a pattern.
+bool fits(const tensor_t& tensor, const std::vector<int>& pattern);
+
 std::string entry_name(const std::string& name, const tensor_t& tensor, size_t entry);        // Kappa_0_1
 std::string defines(const values_t& values);        // "#define Kappa_0_1 ((real_t)0.5)" for every entry
 

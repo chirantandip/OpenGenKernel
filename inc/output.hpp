@@ -11,6 +11,6 @@ namespace ogk {
 void check(const solver_t& solver, const progress_t& now);
 
 // Save every declared field to its own file.
-void save(solver_t& solver, const progress_t& now, const data_t& data);
+void save(const solver_t& solver, const progress_t& now, const data_t& data);
 
 }  // namespace ogk

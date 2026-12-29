@@ -64,6 +64,8 @@ public:
         return {&buffer_, layout.frame().moved_to(origin, component)};
     }
 
+    friend void swap_values(ndfield_t& a, ndfield_t& b);
+
 private:
     buffer_t buffer_;
 };
@@ -83,6 +85,9 @@ struct scaled_field_t
 inline scaled_field_t operator*(real_t factor, const ndfield_t& field) { return {factor, field}; }
 
 ndfield_t& operator+=(ndfield_t& y, const scaled_field_t& x);
+
+void set_to_sum(ndfield_t& y, const ndfield_t& x, const scaled_field_t& change);        // y = x + change
+void swap_values(ndfield_t& a, ndfield_t& b);        // two fields of the same layout exchange their buffers
 
 void fill(ndfield_t& field, real_t value);
 void copy(const ndfield_t& from, ndfield_t& to);

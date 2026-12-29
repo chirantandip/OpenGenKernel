@@ -41,7 +41,8 @@ concept is_launcher = requires(Launcher launcher, const typename Compiler::kerne
 class opencl_launcher_t
 {
 public:
-    explicit opencl_launcher_t(const opencl_device_t& on) : on_(on) {}
+    explicit opencl_launcher_t(const opencl_device_t& on)
+    :   on_(on), is_gpu_(on.device.getInfo<CL_DEVICE_TYPE>() == CL_DEVICE_TYPE_GPU) {}
 
     void launch(const cl::Kernel& kernel, const index3_t& range,
                 const std::vector<argument_of_t<cl::Buffer>>& arguments);
@@ -49,6 +50,7 @@ public:
 
 private:
     opencl_device_t on_;
+    bool            is_gpu_;
 };
 
 }  // namespace ogk

@@ -1,0 +1,79 @@
+// Heat conduction through an alloy that separates into a good and a bad conductor.
+//
+// The temperature rises along x by MeanGradient on average. T is only the deviation from this straight line, so T is
+// periodic. The mean of -q over the mesh, divided by MeanGradient, is the effective conductivity. For a large 2D
+// mixture of equal parts it is the geometric mean of the two conductivities, here 1:
+//   J. B. Keller, J. Math. Phys. 5 (1964) 548, https://doi.org/10.1063/1.1704146
+// This mesh holds only a few domains, so a run can differ from it by some percent.
+
+SOLVER heat_in_alloy;
+
+# declarations
+
+SCALAR_t  WellHeight;               // double-well height
+SCALAR_t  Kappa;                    // gradient-energy coefficient
+SCALAR_t  Mobility;                 // mobility of the alloy
+SCALAR_t  LogRatio;                 // logarithm of the ratio of the conductivities at c = 1 and c = 0
+TENSOR_t  MeanGradient[space];      // mean temperature gradient
+
+NDFIELD_t c;                        // concentration
+NDFIELD_t mu;                       // chemical potential
+NDFIELD_t T;                        // temperature, without its mean gradient
+
+# equations
+
+// The heat capacity is 1. k is an axis x, y, z.
+
+SOLVERLOOP
+{
+mu           = 2 * WellHeight * c * (1 - c) * (1 - 2*c) - Kappa * LAPLACIAN(c);
+DDT(c)       = Mobility * LAPLACIAN(mu);
+
+conductivity = EXP(LogRatio * (c - 0.5));
+// the divergence of the heat flux -conductivity * (MeanGradient[k] + DIFF(T, k)), with the fluxes through the cell faces
+DDT(T)       = DIV(conductivity * GRAD(T)) + MeanGradient[k] * DIFF(conductivity, k);
+}
+
+# values of the constants
+
+ASSIGN WellHeight   = 1.0;
+ASSIGN Kappa        = 2.0;
+ASSIGN Mobility     = 1.0;
+ASSIGN LogRatio     = 2.302585;     // the ratio is 10
+ASSIGN MeanGradient = [1, 0, 0];
+
+# mesh
+
+MESH_CELLS      = {256, 256, 1};    // an axis with 1 cell is switched off
+MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {256, 256, 1};
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
+
+# kernels
+
+KERNEL_ORDER    = 2;                // order of the finite differences: 2, 4, 6, ...
+KERNEL_OPTIMIZE = auto;             // auto, least_operations, least_memory, least_registers, none
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = euler;      // euler, rk2, rk4
+SOLVERLOOP_DT         = 0.01;
+SOLVERLOOP_NSTEPS     = 100000;
+SOLVERLOOP_NSAVE      = 20000;      // steps between saving every field with a DDT
+SOLVERLOOP_NCHECK     = 20000;      // steps between printing mean, min and max
+
+# initial condition
+
+INITFIELD c = noise(0.5, 0.05, 1);      // mean, amplitude, seed; T starts at 0
+// To continue a run instead, from a saved step. Every field with a DDT needs its line, or it starts at zero:
+// INITFIELD c = SOLVERLOOP_STEP:20000;
+// INITFIELD T = SOLVERLOOP_STEP:20000;
+// or from files, such as
+// INITFIELD c = ../output/heat/data/c_20000.vti;
+
+# device and paths
+
+HPC_DEVICE_TYPE = any;                   // gpu, cpu, any
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/heat/data;       // saved fields: c_20000.vti
+CACHE_PATH  = ../output/heat/cache;      // kernels, and a program for this solver only that you can edit

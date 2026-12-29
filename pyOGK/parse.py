@@ -353,7 +353,9 @@ def parse_code(text):
 def bind(program, constants):
     """The size of each index space, and an array for each constant, with names and shapes checked.
 
-    constants has the value of each size. Of the others it only tells which entries are zero: those are 0, all others 1.
+    constants has the value of each size. Of the others it only tells what the kernels rely on. A single number is 0 if
+    it is zero, else 1. In a constant with indices, 0, 1 and -1 are these values. The other entries have a number from 2
+    on: the same for entries of equal size, and negative if the sign is not the one of the first of them.
     """
     declared = {*program.scalars, *program.tensors}
     if missing := sorted(declared - set(constants)):

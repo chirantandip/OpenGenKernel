@@ -71,11 +71,11 @@ static std::vector<std::string> grouped(const std::vector<std::string>& parts, s
     return groups;
 }
 
-// Such as [[1,0],[0,1]]: 0 for the entries that are zero, 1 for all others.
-static std::string nonzeros(const tensor_t& tensor)
+// Such as [[2,3],[3,1]]: the pattern of the entries, not their values.
+static std::string pattern_text(const tensor_t& tensor)
 {
     std::vector<std::string> parts;
-    for (real_t x : tensor.values) parts.push_back(x == 0 ? "0" : "1");
+    for (int entry : pattern_of(tensor)) parts.push_back(std::to_string(entry));
     for (auto n = tensor.shape.rbegin(); n != tensor.shape.rend(); ++n) parts = grouped(parts, *n);
     return parts.front();
 }
@@ -87,7 +87,7 @@ static std::vector<std::string> given(const code_t& code)
     for (const auto& [name, value] : code.kernel_options) words.push_back(name + "=" + value);
     const std::set<std::string> sizes = sizes_in(code.equations);
     for (const auto& [name, tensor] : read_values(code.assigned))
-        words.push_back(name + "=" + (sizes.contains(name) ? trimmed(code.assigned.at(name)) : nonzeros(tensor)));
+        words.push_back(name + "=" + (sizes.contains(name) ? trimmed(code.assigned.at(name)) : pattern_text(tensor)));
     return words;
 }
 

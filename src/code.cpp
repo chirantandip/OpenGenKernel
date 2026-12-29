@@ -59,8 +59,8 @@ code_t parse_code(const std::string& text)
     code.text           = text;
     code.equations      = without_comments(text);
     code.assigned       = extract(code.equations, "ASSIGN\\s+(\\w+)");
-    code.settings       = extract(code.equations, "((?:MESH|SOLVERLOOP|DEVICE|DATA|CACHE)_\\w+)");
-    code.kernel_options = extract(code.equations, "(KERNEL_\\w+)");
+    code.settings       = extract(code.equations, "((?:MESH|SOLVERLOOP|HPC|DATA|CACHE)_\\w+)");
+    code.kernel_options = extract(code.equations, "(KERNEL_\\w+(?:\\[\\w+\\])?)");
     code.initfields     = extract(code.equations, "INITFIELD\\s+(\\w+)");
     return code;
 }

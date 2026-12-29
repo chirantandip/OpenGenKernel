@@ -53,12 +53,10 @@ void check(const solver_t& solver, const progress_t& now)
     for (const auto& [value, rate] : solver.evolved()) print_field(value);
 }
 
-// Stored fields such as mu are computed first, because they still belong to
-// the previous step.
-void save(solver_t& solver, const progress_t& now, const data_t& data)
+// Only what a run needs to continue. Everything else can be computed from it.
+void save(const solver_t& solver, const progress_t& now, const data_t& data)
 {
-    solver.compute_rates();
-    for (const ndfield_t* field : solver.declared())
+    for (const ndfield_t* field : solver.state())
         data.format.save(data.file(field->name, now.step(), data.format.extension), field->name, field->download(),
                          solver.mesh, now);
 }

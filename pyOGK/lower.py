@@ -4,16 +4,17 @@ Steps (doc/language.md, "What the generator derives"):
 
 1. execution order: assignments are sorted by dependency; a cycle is an error;
 2. index analysis: each index letter gets its index space from where it is used, and indices.py inserts the sums;
-3. expansion: one scalar expression per value of the free indices, with the constants as names such as Kappa_0_1
-   (zero entries drop out here);
+3. expansion: one scalar expression per value of the free indices, with the constants as names such as Kappa_0_1.
+   Entries that are 0 or 1 drop out here, and equal entries of one constant get one name;
 4. discretisation: differences.py. Derivatives along an axis that the mesh does not have are left out;
 5. SUM_TO_ONE: r_i -= (1/N) sum_k r_k on the DDT right-hand side.
 
 An assigned name that is declared as a field is stored: it gets its own kernel. An assigned name that is not declared
-is inlined where it is used.
+is inlined where it is used. What no DDT needs, directly or through other stored fields, is left out.
 """
 import operator
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, replace
 from functools import reduce
 from graphlib import CycleError, TopologicalSorter
 from itertools import product
@@ -25,6 +26,7 @@ import sympy as sp
 
 from .differences import Differences, grad, scalar
 from .indices import add_sums, refs
+from .optimize import operations, points_of, subexpressions
 from .parse import AXES, DIRECTION, SPACE, Num, Op, ParseError, Ref, Sum
 
 
@@ -40,15 +42,32 @@ def of_scalars(name, function):
 @dataclass
 class KernelSpec:
     name: str
-    written: str                  # field written
-    reads: list                   # fields the equation refers to, whatever the values
+    field: str                    # the field with the equation
+    written: list                 # fields written: the field, or its rate
+    reads: list                   # fields read, and the value of each rate that is written
     assignments: object           # ps.AssignmentCollection
+    is_rate: bool                 # whether it writes rates, not stored fields
 
     @property
     def radius(self):
         """The largest distance at which the kernel reads."""
-        accesses = set().union(*(a.rhs.atoms(ps.Field.Access) for a in self.assignments.all_assignments))
-        return max((abs(int(o)) for a in accesses for o in a.offsets), default=0)
+        return max((abs(int(o)) for a in self.accesses for o in a.offsets), default=0)
+
+    @property
+    def accesses(self):
+        return set().union(*(a.rhs.atoms(ps.Field.Access) for a in self.assignments.all_assignments))
+
+    @property
+    def results(self):
+        """Field written -> its components that are computed."""
+        found = {f: [] for f in self.written}
+        for a in self.assignments.main_assignments:
+            found[a.lhs.field.name].append(a.lhs.index[0])
+        return found
+
+    def part(self, number, assignments):
+        """The kernel for some of the components."""
+        return replace(self, name=f"{self.name}_part{number}", assignments=ps.AssignmentCollection(assignments, []))
 
 
 class Lowering:
@@ -65,12 +84,14 @@ class Lowering:
                 self._analyse(e)
             except ParseError as error:
                 raise ParseError(f"line {e.line} ({f'DDT({e.target})' if e.ddt else e.target}): {error}")
+        self.unused = []          # stored fields that no DDT needs; kernels() finds them
         self.ps_fields = {}
         for name, spaces in program.fields.items():
             self._field(name, spaces)
         for e in self.ddts:
             self._field(f"ddt_{e.target}", program.fields[e.target])
         self.cache = {}
+        self.first = {name: self._first_entries(value) for name, value in self.values.items()}
         self.variables = {}       # (name, component) -> its symbol while DERIVATIVE differentiates by the name
         self.varied = frozenset() # the names it currently differentiates by
         self.differences = d = Differences(axes, order)
@@ -142,11 +163,28 @@ class Lowering:
             raise ParseError(f"the name {name} is reserved for a generated field")
         self.ps_fields[name] = ps.fields(f"{name}({prod(self.sizes[s] for s in spaces)}): double[3D]", layout="c")
 
+    @staticmethod
+    def _first_entries(value):
+        """Size -> the first entry of that size, whose name all of them get."""
+        first = {}
+        for idx in np.ndindex(value.shape):
+            first.setdefault(abs(int(value[idx])), idx)
+        return first
+
     # -- what the generated files say about the fields and constants
     @property
+    def fields(self):
+        """The declared fields, without the ones that nothing needs."""
+        return [f for f in self.p.fields if f not in self.unused]
+
+    @property
     def components(self):
-        """Number of components of every declared field and rate."""
-        return {name: f.index_shape[0] for name, f in self.ps_fields.items()}
+        """Number of components of every field and rate."""
+        return {name: f.index_shape[0] for name, f in self.ps_fields.items() if name not in self.unused}
+
+    def patterns(self):
+        """Constant with indices -> its entries as bind in parse.py describes them."""
+        return {name: [int(x) for x in value.flat] for name, value in self.values.items() if value.shape}
 
     def constants(self):
         """Entry name -> whether it is zero, for every entry of every constant."""
@@ -169,7 +207,7 @@ class Lowering:
             return "".join(a for a, axis in AXES.items() if along.count(axis) % 2) or "-"
 
         return {name: [flips(spaces, idx) for idx in self._indices(spaces)]
-                for name, spaces in self.p.fields.items() if SPACE in spaces}
+                for name, spaces in self.p.fields.items() if SPACE in spaces and name not in self.unused}
 
     def _indices(self, spaces):
         return product(*(range(self.sizes[s]) for s in spaces))
@@ -216,7 +254,14 @@ class Lowering:
         if name in self.p.size_names:
             return sp.Integer(int(self.values[name]))
         if name in self.values:        # a name, which the app defines
-            return sp.Symbol(entry_name(name, idx), real=True) if self.values[name][idx] else sp.Integer(0)
+            value = int(self.values[name][idx])
+            if not value:
+                return sp.Integer(0)
+            if not idx:
+                return sp.Symbol(name, real=True)
+            if abs(value) == 1:
+                return sp.Integer(value)
+            return (1 if value > 0 else -1) * sp.Symbol(entry_name(name, self.first[name][abs(value)]), real=True)
         raise ParseError(f"unknown name {name}")
 
     def assigned(self, name, idx):
@@ -261,14 +306,54 @@ class Lowering:
         if "SUM_TO_ONE" in self.p.properties[e.target]:
             if len(e.indices) != 1:
                 raise ParseError("SUM_TO_ONE needs a field with one index")
-            symbol = sp.Symbol(f"{e.target}_mean")
-            mean = [ps.Assignment(symbol, sum(rates) / len(rates))]
-            rates = [r - symbol for r in rates]
+            symbol = sp.Symbol(f"{e.target}_mean", real=True)
+            own = [sp.Symbol(f"{e.target}_rate_{i}", real=True) for i in range(len(rates))]
+            mean = [*map(ps.Assignment, own, rates), ps.Assignment(symbol, sum(own) / len(own))]
+            rates = [r - symbol for r in own]
         field = self.ps_fields[written]
         assignments = ps.AssignmentCollection([ps.Assignment(field(i), r) for i, r in enumerate(rates)], mean)
-        return KernelSpec(f"{self.p.solver}_{name}", written, self._reads(e), assignments)
+        return KernelSpec(f"{self.p.solver}_{name}", e.target, [written], self._reads(e), assignments, e.ddt)
+
+    def repeated(self, spec, least=20):
+        """(name, operations, points) of the most expensive inlined name that the kernel computes at several points."""
+        costs = []
+        among = subexpressions(a.rhs for a in spec.assignments.all_assignments)
+        for name in self.spaces:
+            values = [v for (n, _, varied), v in self.cache.items()
+                      if n == name and not varied and isinstance(v, sp.Expr) and not v.is_Mul]
+            # One component is enough. A product is left out, because sympy does not keep it as one expression.
+            cost, value = max(((operations(v), v) for v in values), key=operator.itemgetter(0), default=(0, None))
+            if cost >= least and (points := points_of(value, among)) > 1:
+                costs.append((name, cost, points))
+        return sorted(costs, key=lambda cost: cost[1] * cost[2])[-1:]
+
+    def _needed(self, spec, components):
+        """The kernel without the components that nothing needs, and without the fields that only they read."""
+        main = [a for a in spec.assignments.main_assignments if a.lhs.index[0] in components]
+        spec = replace(spec, assignments=ps.AssignmentCollection(main, spec.assignments.subexpressions))
+        read = {a.field.name for a in spec.accesses}
+        return replace(spec, reads=[f for f in spec.reads if f in read])
 
     def kernels(self):
-        """In execution order."""
-        return ([self._kernel(self.eqs[t], t, t) for t in self.sequence if t in self.p.fields]
-                + [self._kernel(e, f"ddt_{e.target}", f"ddt_{e.target}") for e in self.ddts])
+        """In execution order, only the ones that a DDT needs."""
+        stored = [self._kernel(self.eqs[t], t, t) for t in self.sequence if t in self.p.fields]
+        rates = [self._kernel(e, f"ddt_{e.target}", f"ddt_{e.target}") for e in self.ddts]
+        everything, needed = {}, {}
+        for spec in rates:
+            everything[spec.field] = self._needed(spec, range(len(spec.assignments.main_assignments)))
+        for spec in [*everything.values()]:
+            for a in spec.accesses:
+                needed.setdefault(a.field.name, set()).add(a.index[0])
+        kept = []
+        for spec in reversed(stored):
+            if spec.field not in needed:
+                self.unused.append(spec.field)
+                print(f"pyOGK: no DDT needs {spec.field}, so it is not computed", file=sys.stderr)
+                continue
+            spec = self._needed(spec, needed[spec.field])
+            kept.insert(0, spec)
+            for a in spec.accesses:
+                needed.setdefault(a.field.name, set()).add(a.index[0])
+        # The kernels that make an Euler step also read the value.
+        rates = [replace(s, reads=list(dict.fromkeys([*s.reads, s.field]))) for s in everything.values()]
+        return kept + rates

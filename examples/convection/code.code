@@ -1,0 +1,83 @@
+// Rayleigh-Benard convection: a fluid layer that is heated from below and cooled from above.
+//
+// Gravity points along -y. Without a flow the temperature falls along y by MeanGradient. T is only the deviation from
+// this straight line. The mirrors at both ends of y are walls where the fluid slips and the heat flux is fixed.
+// The Rayleigh number is Buoyancy * MeanGradient * H^4 / (Viscosity * Diffusivity) for a layer of height H. A wide
+// layer starts to convect at 120, in rolls as wide as the mesh allows:
+//   C. J. Chapman, M. R. E. Proctor, J. Fluid Mech. 101 (1980) 759, https://doi.org/10.1017/S0022112080001917
+// The pressure is computed as in flow.code. Its mirror ignores the buoyancy at the wall, a small error in the first
+// cells.
+
+SOLVER convection;
+
+# declarations
+
+SCALAR_t  Viscosity;                // kinematic viscosity
+SCALAR_t  Diffusivity;              // thermal diffusivity
+SCALAR_t  SoundSpeed;               // keep it several times larger than the velocity
+TENSOR_t  Buoyancy[space];          // gravity times thermal expansion, against gravity
+TENSOR_t  MeanGradient[space];      // how fast the temperature falls without a flow
+
+NDFIELD_t v[space];                 // velocity
+NDFIELD_t p;                        // pressure divided by the density
+NDFIELD_t T;                        // temperature, without its mean gradient
+
+# equations
+
+// k, l are the axes x, y, z.
+
+SOLVERLOOP
+{
+advection[k] = 0.5 * (v[l] * DIFF(v[k], l) + DIFF(v[l] * v[k], l));
+
+DDT(v[k])    = -advection[k] - DIFF(p, k) + Viscosity * LAPLACIAN(v[k]) + Buoyancy[k] * T;
+
+DDT(p)       = -v[k] * DIFF(p, k) - POW(SoundSpeed, 2) * DIFF(v[k], k) + Viscosity * LAPLACIAN(p);
+
+DDT(T)       = -DIFF(v[k] * T, k) + MeanGradient[k] * v[k] + Diffusivity * LAPLACIAN(T);
+}
+
+# values of the constants
+
+ASSIGN Viscosity    = 0.5;
+ASSIGN Diffusivity  = 0.5;
+ASSIGN SoundSpeed   = 5.0;
+ASSIGN Buoyancy     = [0, 0.03, 0];
+ASSIGN MeanGradient = [0, 0.01, 0];        // with H = 64 the Rayleigh number is about 20000
+
+# mesh
+
+MESH_CELLS      = {256, 64, 1};     // an axis with 1 cell is switched off
+MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {256, 64, 1};
+MESH_BOUNDARIES = {periodic, reflection, periodic};    // periodic, reflection
+
+# kernels
+
+KERNEL_ORDER    = 2;                // order of the finite differences: 2, 4, 6, ...
+KERNEL_OPTIMIZE = auto;             // auto, least_operations, least_memory, least_registers, none
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = rk4;        // euler, rk2, rk4
+SOLVERLOOP_DT         = 0.05;
+SOLVERLOOP_NSTEPS     = 200000;
+SOLVERLOOP_NSAVE      = 40000;      // steps between saving every field with a DDT
+SOLVERLOOP_NCHECK     = 40000;      // steps between printing mean, min and max
+
+# initial condition
+
+INITFIELD T = noise(0, 0.01, 1);        // mean, amplitude, seed; v and p start at 0
+// To continue a run instead, from a saved step. Every field with a DDT needs its line, or it starts at zero:
+// INITFIELD T = SOLVERLOOP_STEP:40000;
+// INITFIELD v = SOLVERLOOP_STEP:40000;
+// INITFIELD p = SOLVERLOOP_STEP:40000;
+// or from files, such as
+// INITFIELD T = ../output/convection/data/T_40000.vti;
+
+# device and paths
+
+HPC_DEVICE_TYPE = any;                   // gpu, cpu, any
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/convection/data; // saved fields: T_40000.vti
+CACHE_PATH  = ../output/convection/cache; // kernels, and a program for this solver only that you can edit

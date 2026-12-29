@@ -57,14 +57,15 @@ MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
 
 # kernels
 
-KERNEL_ORDER = 2;                   // order of the finite differences: 2, 4, 6, ...
+KERNEL_ORDER    = 2;                // order of the finite differences: 2, 4, 6, ...
+KERNEL_OPTIMIZE = auto;             // auto, least_operations, least_memory, least_registers, none
 
 # time loop
 
 SOLVERLOOP_INTEGRATOR = rk2;        // euler, rk2, rk4
 SOLVERLOOP_DT         = 0.01;
 SOLVERLOOP_NSTEPS     = 100000;
-SOLVERLOOP_NSAVE      = 20000;      // steps between saving every declared field
+SOLVERLOOP_NSAVE      = 20000;      // steps between saving every field with a DDT
 SOLVERLOOP_NCHECK     = 20000;      // steps between printing mean, min and max
 
 # initial condition
@@ -81,7 +82,7 @@ INITFIELD c = noise(0.5, 0.05, 1);      // mean, amplitude, seed; v and p start 
 
 # device and paths
 
-DEVICE_TYPE = any;                       // gpu, cpu, any
+HPC_DEVICE_TYPE = any;                   // gpu, cpu, any
 DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
                                          // png: pictures; a run cannot continue from them
 DATA_PATH   = ../output/twophase/data;   // saved fields: c_20000.vti

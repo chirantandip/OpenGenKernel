@@ -1,5 +1,54 @@
 # Run time and accuracy
 
+The first part shows what the optimization of the kernels gives on a large GPU. The second part
+compares the integrators, and was measured on other devices before that optimization.
+
+# Optimized kernels
+
+Milliseconds per time step in float on an NVIDIA RTX 4070 Ti SUPER. The 2D examples have
+1024 x 1024 cells here, `acaniso` 128^3 and `kobayashi` 192^3; all else is as in the files.
+
+| Example | Integrator | Before | Before, with good work-groups | Now |
+|---|---|---|---|---|
+| `ch` | euler | 1.49 | 0.112 | 0.067 |
+| `ac` | euler | 0.99 | 0.062 | 0.023 |
+| `chaniso` | euler | 3.18 | 0.168 | 0.099 |
+| `turing` | euler | 1.98 | 0.054 | 0.025 |
+| `heat` | euler | 2.98 | 0.097 | 0.040 |
+| `flow` | rk4 | 20.0 | 1.05 | 0.75 |
+| `convection` | rk4 | 26.9 | 1.33 | 1.08 |
+| `twophase` | rk2 | 16.0 | 0.76 | 0.54 |
+| `acaniso`, 3D | euler | 1.52 | 1.47 | 0.77 |
+| `kobayashi`, 3D | euler | 0.97 | 0.96 | 0.32 |
+
+- **Work-groups.** Before, the driver chose their size, and on 2D meshes it chose badly. This
+  is most of the gain in 2D. The third column has the old kernels with a group size set by hand,
+  64 x 1 in 2D and 32 x 4 in 3D.
+- **Kernels.** The rest comes from fewer operations, fused kernels and the fused Euler step.
+  `flow` and `heat` also no longer compute a field that was only to look at.
+- **Small meshes.** With 128 x 128 cells, the time is spent on starting the kernels, and the
+  options in `KERNEL_OPTIMIZE` and `HPC_` change it by about 1 %.
+
+## What the options gave
+
+All of these are for this device only.
+
+| Option | Result |
+|---|---|
+| `KERNEL_OPTIMIZE = least_registers` | about 4 % faster than `auto` for `acaniso` at order 4, where the driver spilled registers; else equal or slower, up to 2.1 times |
+| `least_operations`, `least_memory` | the same as `auto` within 2 %: in these examples they fuse the same kernels |
+| `HPC_FIELD_LAYOUT = apart` | 6 % faster for `flow` with 256 x 256 cells, 10 % slower for `acaniso`, else about equal |
+| `HPC_WORKGROUP_SIZE = {1, 8, 32}` | about 6 % faster than `auto` for `kobayashi` with 256^3 cells |
+| `HPC_MATH = strict` | up to 12 % slower |
+| `HPC_MAX_REGISTERS = 64` | 2.3 times slower for `acaniso`, else about equal |
+| temporary fields for the fluxes in `chaniso` | about 10 times slower with 1024 x 1024 cells: 28 more values per cell go through the memory |
+
+The rates of the old and the new kernels were compared for all examples in double. The largest
+difference was 4e-14 of the largest rate. Times are medians of 5 runs of 30 steps; the first
+two columns and the last one are from different sessions.
+
+# Integrators
+
 `examples/ch.code` (Cahn-Hilliard, 4 components) on a grid of 256 x 256 cells,
 with each integrator, in float and in double. Everything else is as in the file:
 time step 0.01, 20000 steps, so the end is at time 200.

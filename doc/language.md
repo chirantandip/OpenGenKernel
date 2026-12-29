@@ -48,7 +48,7 @@ SOLVERLOOP_NCHECK     = 500;
 
 INITFIELD T = noise(0.5, 0.1, 1);
 
-DEVICE_TYPE = any;
+HPC_DEVICE_TYPE = any;
 DATA_FORMAT = vti;
 DATA_PATH   = ../output/heat/data;
 CACHE_PATH  = ../output/heat/cache;
@@ -120,13 +120,18 @@ ASSIGN Rotation = SYMMETRIC([[IDENTITY(3), ROTATION_MATRIX(0, 0, 45)],
 
 | The name is | Then it is |
 |---|---|
-| declared as `NDFIELD_t` | **stored**: it gets its own kernel and memory, and is saved |
+| declared as `NDFIELD_t` | **stored**: it gets its own kernel and memory. It is not saved, because it can be computed from the saved fields |
 | not declared | **inlined**: written into every equation that uses it |
 
 Both give the same result up to rounding, with one exception for `reflection`
 (see "Mesh"). Storing costs memory. It pays off for an expression that is
 differentiated again, such as `mu` in `ch.code`: inlined, its kernel would read
-neighbours two cells away. A spatial vector is stored by its components: `NDFIELD_t v[space];` with `v[k] = DIFF(f, k);`.
+neighbours two cells away, and would compute `mu` again at each of them. This is the
+way to have temporary fields: the generator never adds one itself. A comment in
+`kernel.cl` names an expensive inlined name that is computed at several points.
+
+What no `DDT` equation needs is not computed, and a message says so. Compute fields
+that are only to look at, such as a vorticity, from the saved fields. A spatial vector is stored by its components: `NDFIELD_t v[space];` with `v[k] = DIFF(f, k);`.
 
 The order of the equations does not matter. A name can be defined only once, and
 names cannot depend on each other in a circle.
@@ -282,7 +287,9 @@ as `jump` above, and differentiate by that name.
    used. Then all time derivatives are computed, from the same state.
 2. **Indices.** Each letter gets its index space, and the sums are found.
 3. **Expansion.** Every component becomes an expression of its own. Entries of
-   constants that are zero disappear here.
+   constants that are 0 or 1 disappear here, and equal entries of one constant, as
+   in a symmetric matrix, share one name. If other entries become 0, 1 or equal, the
+   kernels are generated again.
 4. **Finite differences** of the order that `KERNEL_ORDER` sets. Here with spacing h
    along an axis, and n = `KERNEL_ORDER` / 2:
 
@@ -302,6 +309,10 @@ as `jump` above, and differentiate by that name.
    nested, also through inlined names. In `ch.code`, `mu` is stored, so each
    kernel has one second difference and the halo is n. With `mu` inlined, it is a
    difference of differences and the halo is 2n.
+7. **Fewer operations.** Sums that are equal up to a factor or the sign are computed
+   once, negative and half powers of one base come from one division or root, and
+   common subexpressions are shared. For `euler`, a second version of the rate
+   kernels also makes the step, so that no second pass over the grid is needed.
 
 ## Settings
 
@@ -343,12 +354,30 @@ These settings say how the kernels are generated. Changing one generates them ag
 | Setting | Meaning |
 |---|---|
 | `KERNEL_ORDER = 4;` | order of all finite differences: 2, 4, 6, ... |
+| `KERNEL_OPTIMIZE = auto;` | what the kernels are optimized for; default `auto` |
+| `KERNEL_OPTIMIZE[mu] = least_registers;` | the same for one field. If it has a `DDT`, this is the kernel of its rate |
 
 With order p, half the spacing makes the error of the derivatives about 2^p times
 smaller, if the mesh resolves the solution well. A higher order costs more per
 step, because the kernels read more points, and it needs a smaller time step.
 Compared with order 2, the largest stable step of order 4 is about 1.33 times
 smaller for diffusion and 1.78 times smaller for Cahn-Hilliard.
+
+A kernel can be limited by its arithmetic, by the memory traffic or by the registers
+of the device:
+
+| `KERNEL_OPTIMIZE` | What it does | Try it for |
+|---|---|---|
+| `auto` | fuses the kernels of fields that read the same fields, if not too many values have to be kept at a time | everything first |
+| `least_memory` | always fuses them, so that each value is loaded once | many coupled fields with short equations |
+| `least_operations` | fuses them only if that saves operations | long equations |
+| `least_registers` | never fuses, and splits a kernel by the components of its field if it keeps too many values | kernels for which the driver spills registers |
+| `none` | only shares common subexpressions | comparing |
+
+`least_registers` cannot split the rate of a `SUM_TO_ONE` field, because all its
+components need the mean. Only fields with the same setting are fused. All settings give the
+same result up to rounding. A comment above each kernel in `kernel.cl` has its number of
+operations, loads, stores and values kept at a time. [benchmark.md](benchmark.md) has run times.
 
 ### Time loop
 
@@ -396,18 +425,32 @@ of them have one, the program prints a warning.
 A field without `INITFIELD` starts at zero. A field that is computed by an
 equation, such as `mu`, cannot have one.
 
-### Device and files
+### Device
 
 | Setting | Meaning |
 |---|---|
-| `DEVICE_TYPE = any;` | `gpu`, `cpu` or `any` |
+| `HPC_DEVICE_TYPE = any;` | `gpu`, `cpu` or `any`: a GPU if there is one |
+| `HPC_DEVICE_NUMBER = 0;` | which one, if there are several; default 0 |
+| `HPC_WORKGROUP_SIZE = {1, 64, 1};` | points along x, y, z that are computed as one group; each must divide the cells of its axis. Default `auto`: up to 32 along the innermost axis with more than one cell (z before y before x), and 4 along the next one |
+| `HPC_FIELD_LAYOUT = together;` | `together`: the components of a point are neighbours in memory; `apart`: each component has its own block. Default `together`. `apart` can be faster for fields with many components |
+| `HPC_MATH = fast;` | `fast` or `strict`: whether the OpenCL compiler may change the rounding; default `fast` |
+| `HPC_MAX_REGISTERS = 64;` | the most registers per point; default `auto`. Only for NVIDIA |
+
+They change the speed, not the result, except for its rounding. The best values depend on the
+device and the equations, so measure them.
+
+### Files
+
+| Setting | Meaning |
+|---|---|
 | `DATA_FORMAT = vti;` | files for ParaView, uncompressed |
 | `DATA_FORMAT = vti : compressed : gzip : 4;` | the same, compressed with `gzip`, `lz4` or `lzma`, level 1 to 9 |
 | `DATA_FORMAT = png;` | pictures; a run cannot continue from them |
 | `DATA_PATH = ../output/ch/data;` | folder for the saved fields, as `c_4000.vti` |
 | `CACHE_PATH = ../output/ch/cache;` | folder for the kernels and the program to edit |
 
-Every declared field is saved. Paths are relative to where the program starts,
+Only what a run needs to continue is saved: the fields with a `DDT` equation, and the
+declared fields without an equation. Paths are relative to where the program starts,
 and cannot contain `;`, `#` or `//`.
 
 A `.png` picture has one panel per component, side by side, and then one of

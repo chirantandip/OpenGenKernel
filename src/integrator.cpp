@@ -14,6 +14,7 @@ namespace ogk {
 advance_t euler(solver_t& solver)
 {
     return [&solver](real_t dt) {
+        if (solver.make_step(dt)) return;
         solver.compute_rates();
         for (const auto& [value, rate] : solver.evolved()) value += dt * rate;
     };
@@ -41,11 +42,12 @@ public:
         }
         for (size_t i = 0; i < scheme_.weights.size(); ++i) {
             solver_.compute_rates();
-            for (field_t& f : fields_) f.mean_rate += scheme_.weights[i] * f.rate;
+            if (scheme_.weights[i] != 0)
+                for (field_t& f : fields_) f.mean_rate += scheme_.weights[i] * f.rate;
             if (i < scheme_.advances.size())
-                for (field_t& f : fields_) from_start(f, dt * scheme_.advances[i] * f.rate);
+                for (field_t& f : fields_) set_to_sum(f.value, f.start, dt * scheme_.advances[i] * f.rate);
         }
-        for (field_t& f : fields_) from_start(f, dt * f.mean_rate);
+        for (field_t& f : fields_) set_to_sum(f.value, f.start, dt * f.mean_rate);
     }
 
 private:
@@ -59,12 +61,6 @@ private:
     const scheme_t       scheme_;
     solver_t&            solver_;
     std::vector<field_t> fields_;
-
-    static void from_start(field_t& f, const scaled_field_t& change)
-    {
-        copy(f.start, f.value);
-        f.value += change;
-    }
 };
 
 integrator_t runge_kutta(const scheme_t& scheme)

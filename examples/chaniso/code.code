@@ -1,0 +1,136 @@
+// Multicomponent Cahn-Hilliard with a different surface energy anisotropy and orientation for each interface.
+// The equations are for 3D. On a 2D mesh they describe a cut through the same crystals.
+
+SOLVER cahn_hilliard_aniso;
+
+# declarations
+
+SCALAR_t  NumComps;                 // number of components
+SCALAR_t  WellHeight;               // double-well height
+SCALAR_t  SmallGradient;            // keeps the normal finite where there is no interface
+
+INDEX_t   comp(NumComps);           // component index space
+
+TENSOR_t  Kappa[comp, comp];        // gradient-energy coefficient of the interface i-j (symmetric, diagonal 0)
+TENSOR_t  TwoFold[comp, comp];      // strengths of the anisotropies of the interface i-j (symmetric);
+TENSOR_t  Cubic[comp, comp];        //   an interface with only zeros is isotropic
+TENSOR_t  Hexagonal[comp, comp];
+TENSOR_t  Rotation[comp, comp, space, space];    // turns the crystal axes X, Y, Z of the interface i-j (symmetric in i, j)
+TENSOR_t  Mobility[comp, comp];     // mobility
+
+NDFIELD_t c[comp](SUM_TO_ONE);      // concentrations, they sum to 1
+NDFIELD_t mu[comp];                 // chemical potentials; declared, so stored: computed once per cell
+
+# equations
+
+// Free energy density this solver is derived from (for reference):
+//   f = WellHeight * POW(c[i], 2) * POW(1 - c[i], 2)
+//     - 0.25 * Kappa[i,j] * POW(a[i,j], 2) * DOT(GRAD(c[i]), GRAD(c[j]))
+// The surface energy of the interface i-j is proportional to a[i,j], a function of its normal.
+// Without anisotropy this is the energy of ch.code; Kappa[i,j] here is Kappa[i,i] + Kappa[j,j] - 2*Kappa[i,j] there.
+//
+// i, j are components; k, l are the axes x, y, z.
+
+SOLVERLOOP
+{
+// unit normal of the interface i-j
+jump[i,j,k]      = DIFF(c[i], k) - DIFF(c[j], k);
+steepness[i,j]   = SQRT(jump[i,j,k] * jump[i,j,k] + SmallGradient);
+ncap[i,j,k]      = jump[i,j,k] / steepness[i,j];
+
+// the normal in the crystal axes, which are the columns of Rotation
+mcap[i,j,k]      = Rotation[i,j,l,k] * ncap[i,j,l];
+
+// anisotropy functions of mcap = (X, Y, Z); in the plane at the angle t they are cos(2t), cos(4t) and cos(6t)
+//   two-fold   2 X^2 - 1                                 special axis X
+//   cubic      4 (X^4 + Y^4 + Z^4) - 3                   axes X, Y, Z
+//   hexagonal  X^6 - 15 X^4 Y^2 + 15 X^2 Y^4 - Y^6       six-fold about Z
+X[i,j]           = mcap[i,j,x];
+Y[i,j]           = mcap[i,j,y];
+Z[i,j]           = mcap[i,j,z];
+a[i,j]           = 1 + TwoFold[i,j]   * (2 * POW(X[i,j], 2) - 1)
+                     + Cubic[i,j]     * (4 * (POW(X[i,j], 4) + POW(Y[i,j], 4) + POW(Z[i,j], 4)) - 3)
+                     + Hexagonal[i,j] * (POW(X[i,j], 6) - 15 * POW(X[i,j], 4) * POW(Y[i,j], 2)
+                                       + 15 * POW(X[i,j], 2) * POW(Y[i,j], 4) - POW(Y[i,j], 6));
+
+// the part of the variational derivative that comes from the dependence of a on the normal
+torque[i]        = DIFF(Kappa[i,j] * a[i,j] * DERIVATIVE(a[i,j], jump[i,j,k]) * DOT(GRAD(c[i]), GRAD(c[j])), k);
+
+bulk[i]          = 2 * WellHeight * c[i] * (1 - c[i]) * (1 - 2*c[i]);
+gradient[i]      = 0.5 * DIV(Kappa[i,j] * POW(a[i,j], 2) * GRAD(c[j]));
+
+mu[i]            = bulk[i] + gradient[i] + torque[i];
+
+DDT(c[i])        = DIV(Mobility[i,j] * GRAD(mu[j]));
+}
+
+# values of the constants
+
+ASSIGN NumComps      = 4;
+ASSIGN WellHeight    = 1.0;
+ASSIGN SmallGradient = 1e-6;
+
+// One entry per interface:       0-0  0-1  0-2  0-3
+//                                     1-1  1-2  1-3
+//                                          2-2  2-3
+//                                               3-3
+ASSIGN Kappa         = SYMMETRIC([[0.0, 4.0, 4.0, 4.0],
+                                       [0.0, 4.0, 4.0],
+                                            [0.0, 4.0],
+                                                 [0.0]]);
+
+// 0-1 is two-fold, 0-2 cubic, 0-3 hexagonal, all others are isotropic.
+// The equations are well-posed only for strengths below 1/3 (two-fold), 1/15 (cubic) and 1/35 (hexagonal).
+ASSIGN TwoFold       = SYMMETRIC([[0.0, 0.2, 0.0, 0.0],
+                                       [0.0, 0.0, 0.0],
+                                            [0.0, 0.0],
+                                                 [0.0]]);
+ASSIGN Cubic         = SYMMETRIC([[0.0, 0.0, 0.05, 0.0],
+                                       [0.0, 0.0,  0.0],
+                                            [0.0,  0.0],
+                                                  [0.0]]);
+ASSIGN Hexagonal     = SYMMETRIC([[0.0, 0.0, 0.0, 0.025],
+                                       [0.0, 0.0, 0.0],
+                                            [0.0, 0.0],
+                                                 [0.0]]);
+
+// ROTATION_MATRIX(ax, ay, az) turns about x, then y, then z, in degrees.
+ASSIGN Rotation      = SYMMETRIC([[IDENTITY(3), IDENTITY(3), ROTATION_MATRIX(0, 0, 45), IDENTITY(3)],
+                                               [IDENTITY(3), IDENTITY(3),               IDENTITY(3)],
+                                                            [IDENTITY(3),               IDENTITY(3)],
+                                                                                       [IDENTITY(3)]]);
+ASSIGN Mobility      = IDENTITY(NumComps);
+
+# mesh
+
+MESH_CELLS      = {128, 128, 1};    // an axis with 1 cell is switched off
+MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {128, 128, 1};
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
+
+# kernels
+
+KERNEL_ORDER    = 2;                // order of the finite differences: 2, 4, 6, ...
+KERNEL_OPTIMIZE = auto;             // auto, least_operations, least_memory, least_registers, none
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = euler;      // euler, rk2, rk4
+SOLVERLOOP_DT         = 0.005;
+SOLVERLOOP_NSTEPS     = 200000;
+SOLVERLOOP_NSAVE      = 40000;      // steps between saving every field with a DDT
+SOLVERLOOP_NCHECK     = 40000;      // steps between printing mean, min and max
+
+# initial condition
+
+INITFIELD c = noise(0.25, 0.05, 1);      // mean (or one per component: {..., ...}), amplitude, seed
+// To continue a run instead, from a saved step or from a file:
+// INITFIELD c = SOLVERLOOP_STEP:40000;
+// INITFIELD c = ../output/chaniso/data/c_40000.vti;
+
+# device and paths
+
+HPC_DEVICE_TYPE = any;                   // gpu, cpu, any
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/chaniso/data;    // saved fields: c_40000.vti
+CACHE_PATH  = ../output/chaniso/cache;   // kernels, and a program for this solver only that you can edit

@@ -37,5 +37,5 @@ inline allen_cahn_multiphase_t::allen_cahn_multiphase_t(const constants_t& const
 inline void allen_cahn_multiphase_t::compute_rates()
 {
     fill_halo(phi);
-    launch("allen_cahn_multiphase_ddt_phi", ddt_phi, {&phi});
+    launch("allen_cahn_multiphase_ddt_phi", {&ddt_phi}, {&phi});
 }

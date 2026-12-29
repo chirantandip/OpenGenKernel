@@ -35,14 +35,19 @@ static std::vector<cl_device_type> types_of(device_t kind)
     return {CL_DEVICE_TYPE_GPU, CL_DEVICE_TYPE_CPU};
 }
 
-static cl::Device find_device(device_t kind)
+static cl::Device find_device(device_t kind, int number)
 {
+    std::vector<cl::Device> found;
     for (cl_device_type type : types_of(kind))
-        if (const auto devices = usable_devices(type); !devices.empty()) return devices.front();
-    throw std::runtime_error("no OpenCL device of the chosen kind supports real_t");
+        for (const cl::Device& device : usable_devices(type)) found.push_back(device);
+    if (found.empty()) throw std::runtime_error("no OpenCL device of the chosen kind supports real_t");
+    if (number < 0 || static_cast<size_t>(number) >= found.size())
+        throw std::runtime_error("HPC_DEVICE_NUMBER = " + std::to_string(number) + ", but the numbers go from 0 to " +
+                                 std::to_string(found.size() - 1));
+    return found[number];
 }
 
-opencl_device_t::opencl_device_t(device_t kind) : device(find_device(kind))
+opencl_device_t::opencl_device_t(const hpc_t& hpc) : settings(hpc), device(find_device(hpc.device, hpc.number))
 {
     std::cout << "device: " << device.getInfo<CL_DEVICE_NAME>() << "\n";
 }

@@ -1,0 +1,89 @@
+// Two liquids that separate and flow: Cahn-Hilliard coupled to Navier-Stokes.
+//
+// The surface tension moves the liquids, and the flow carries the concentration, so the domains grow faster than by
+// diffusion alone (ch.code). Both liquids have the same density and viscosity. A review of the method and its accuracy:
+//   D. Jacqmin, J. Comput. Phys. 155 (1999) 96, https://doi.org/10.1006/jcph.1999.6332
+// The pressure is computed as in flow.code.
+
+SOLVER two_phase_flow;
+
+# declarations
+
+SCALAR_t  WellHeight;               // double-well height
+SCALAR_t  Kappa;                    // gradient-energy coefficient
+SCALAR_t  Mobility;                 // mobility
+SCALAR_t  Viscosity;                // kinematic viscosity
+SCALAR_t  SoundSpeed;               // keep it several times larger than the velocity
+
+NDFIELD_t c;                        // concentration: 1 in one liquid, 0 in the other
+NDFIELD_t mu;                       // chemical potential
+NDFIELD_t v[space];                 // velocity
+NDFIELD_t p;                        // pressure divided by the density
+
+# equations
+
+// Free energy density (for reference), divided by the density of the liquids:
+//   f = WellHeight * POW(c, 2) * POW(1 - c, 2) + 0.5 * Kappa * DOT(GRAD(c), GRAD(c))
+// The surface tension is SQRT(2 * Kappa * WellHeight) / 6. Its force is -c * grad(mu); the rest is part of p.
+//
+// k, l are the axes x, y, z.
+
+SOLVERLOOP
+{
+mu           = 2 * WellHeight * c * (1 - c) * (1 - 2*c) - Kappa * LAPLACIAN(c);
+
+DDT(c)       = -DIFF(v[k] * c, k) + Mobility * LAPLACIAN(mu);
+
+advection[k] = 0.5 * (v[l] * DIFF(v[k], l) + DIFF(v[l] * v[k], l));
+
+DDT(v[k])    = -advection[k] - DIFF(p, k) + Viscosity * LAPLACIAN(v[k]) - c * DIFF(mu, k);
+
+DDT(p)       = -v[k] * DIFF(p, k) - POW(SoundSpeed, 2) * DIFF(v[k], k) + Viscosity * LAPLACIAN(p);
+}
+
+# values of the constants
+
+ASSIGN WellHeight = 1.0;
+ASSIGN Kappa      = 2.0;
+ASSIGN Mobility   = 0.5;
+ASSIGN Viscosity  = 0.5;
+ASSIGN SoundSpeed = 5.0;
+
+# mesh
+
+MESH_CELLS      = {256, 256, 1};    // an axis with 1 cell is switched off
+MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {256, 256, 1};
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
+
+# kernels
+
+KERNEL_ORDER    = 2;                // order of the finite differences: 2, 4, 6, ...
+KERNEL_OPTIMIZE = auto;             // auto, least_operations, least_memory, least_registers, none
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = rk2;        // euler, rk2, rk4
+SOLVERLOOP_DT         = 0.01;
+SOLVERLOOP_NSTEPS     = 100000;
+SOLVERLOOP_NSAVE      = 20000;      // steps between saving every field with a DDT
+SOLVERLOOP_NCHECK     = 20000;      // steps between printing mean, min and max
+
+# initial condition
+
+INITFIELD c = noise(0.5, 0.05, 1);      // mean, amplitude, seed; v and p start at 0
+// One round drop:
+// INITFIELD c = sphere(1, 0, 40, 2);
+// To continue a run instead, from a saved step. Every field with a DDT needs its line, or it starts at zero:
+// INITFIELD c = SOLVERLOOP_STEP:20000;
+// INITFIELD v = SOLVERLOOP_STEP:20000;
+// INITFIELD p = SOLVERLOOP_STEP:20000;
+// or from files, such as
+// INITFIELD c = ../output/twophase/data/c_20000.vti;
+
+# device and paths
+
+HPC_DEVICE_TYPE = any;                   // gpu, cpu, any
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/twophase/data;   // saved fields: c_20000.vti
+CACHE_PATH  = ../output/twophase/cache;  // kernels, and a program for this solver only that you can edit

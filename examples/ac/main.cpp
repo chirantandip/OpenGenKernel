@@ -23,9 +23,9 @@
 void run()
 {
     code_t             code       = read_code(cache_path / "code.code");
-    backend_t          backend    = read_backend(code.settings);
     const data_t       data       = read_data(code.settings);
     const mesh_t       mesh       = read_mesh(code.settings);
+    backend_t          backend    = read_backend(code.settings, mesh);
     const boundaries_t boundaries = read_boundaries(code.settings);
     const solverloop_t loop       = read_solverloop(code.settings);
     const start_t      start      = from_initfields(code.initfields, data);

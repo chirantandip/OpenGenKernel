@@ -6,30 +6,46 @@
                                       anchors the stencil_ts at the work item's point;
                                       each field is a buffer and its frame
 
-Reads are named after the neighbour: c3_1_0_0 = c.data[str_c.x + 3] is component 3 at
-the x+1 neighbour. Component l of the result is ans[l].
+A kernel that computes only rates has a third one, which makes a step of explicit Euler with them:
+
+    __kernel void name_step(inv_dxyz, dt, out, in...)
+                                      out = value + dt * rate
+
+Reads are named after the neighbour: c3_1_0_0 = c.data[str_c.x + 3*COMPONENT] is component 3
+at the x+1 neighbour. Component l of the result is ans[l], or ans_c[l] if there are several.
 """
+from collections import Counter
+
 import pystencils as ps
 import sympy as sp
 from sympy.printing.c import C99CodePrinter
 from sympy.printing.precedence import PRECEDENCE
 
 from .differences import IDX, IDX2
+from .optimize import NONE
 from .parse import AXES, ParseError
 
 # The names in the prelude and in the kernels below. A constant is a macro, so it would replace them.
 OWN_NAMES = {"x", "y", "z", "w", "xyz", "data", "stride", "inv_dxyz", "real_t", "real3", "long3", "long4", "stencil_t",
-             "this_point", "offset_of", "stencil_at"}
+             "this_point", "offset_of", "stencil_at", "COMPONENT"}
 
 
 class OpenCLPrinter(C99CodePrinter):
-    def __init__(self):
+    def __init__(self, inlined=None):
+        """inlined: symbol -> the text to print in its place"""
         super().__init__({"math_macros": {}})
+        self.inlined = inlined or {}
 
     def _print(self, expr, **kwargs):
         if isinstance(expr, sp.Expr) and expr.is_number and not expr.is_Number:
             expr = expr.evalf(17)        # sqrt(2) has no meaning in OpenCL, where 2 is an int
         return super()._print(expr, **kwargs)
+
+    def _print_Symbol(self, symbol):
+        return self.inlined.get(symbol) or super()._print_Symbol(symbol)
+
+    def _print_rsqrt(self, root):
+        return f"rsqrt({self._print(root.args[0])})"
 
     def _print_Access(self, access):
         """The name of a neighbour read."""
@@ -57,19 +73,46 @@ def repeated(factor, times):
     return f"({half}*{half}*{factor})" if times % 2 else f"({half}*{half})"
 
 
-def code(expr):
-    return " ".join(OpenCLPrinter().doprint(expr).split())
+def code(expr, inlined=None):
+    return " ".join(OpenCLPrinter(inlined).doprint(expr).split())
 
 
 def position(access):
-    """Where the value is in the data of its stencil_t: str_c.x + 3"""
+    """Where the value is in the data of its stencil_t: str_c.x + 3*COMPONENT"""
     strides = [sp.Symbol(f"str_{access.field.name}.{axis}") for axis in AXES]
-    return sum((o * stride for o, stride in zip(access.offsets, strides)), sp.Integer(access.index[0]))
+    return sum((o * stride for o, stride in zip(access.offsets, strides)), access.index[0] * sp.Symbol("COMPONENT"))
 
 
-def declarations(spec, assignments):
+LONGEST = 90        # characters of an expression that is printed where it is used
+
+
+def used_once(body):
+    """The names that only one term uses. They are printed there, if they are short."""
+    uses = Counter()
+    for _, e in body.definitions + body.results:
+        for part in sp.preorder_traversal(e):
+            if part.is_Pow:
+                uses.update(part.free_symbols)        # a power prints its base more than once
+            elif part.is_Symbol:
+                uses[part] += 1
+    return {name for name, _ in body.definitions if uses[name] == 1}
+
+
+def printed(body):
+    """The definitions and the results as text."""
+    once, inlined, definitions = used_once(body) if body.strategy != NONE else (), {}, []
+    for name, e in body.definitions:
+        text = code(e, inlined)
+        if name in once and len(text) <= LONGEST:
+            inlined[name] = f"({text})"
+        else:
+            definitions.append((name.name, text))
+    return definitions, [(a, code(e, inlined)) for a, e in body.results]
+
+
+def declarations(body, definitions):
     """(type, name, value) of everything that a point function declares, in order."""
-    used = set().union(*(a.rhs.atoms(ps.Field.Access, sp.Symbol) for a in assignments.all_assignments))
+    used = set().union(*(e.atoms(ps.Field.Access, sp.Symbol) for _, e in body.definitions + body.results))
     reads = sorted((a for a in used if isinstance(a, ps.Field.Access)),
                    key=lambda a: (a.field.name, a.index[0], *a.offsets))
     for field in sorted({a.field.name for a in reads if any(a.offsets)}):
@@ -77,11 +120,11 @@ def declarations(spec, assignments):
     for symbols, power in (IDX, 1), (IDX2, 2):
         for symbol, axis in zip(symbols, AXES):
             if symbol in used:
-                yield "real_t", symbol.name, "*".join([f"{spec.reads[0]}.inv_dxyz.{axis}"] * power)
+                yield "real_t", symbol.name, "*".join([f"{body.spec.reads[0]}.inv_dxyz.{axis}"] * power)
     for a in reads:
         yield "real_t", code(a), f"{a.field.name}.data[{code(position(a))}]"
-    for a in assignments.subexpressions:
-        yield "real_t", a.lhs.name, code(a.rhs)
+    for name, text in definitions:
+        yield "real_t", name, text
 
 
 def require_distinct(names, constants):
@@ -93,20 +136,45 @@ def require_distinct(names, constants):
         raise ParseError(f"the kernels use the name {clash[0]} themselves; rename that constant")
 
 
-def kernel(spec, constants):
-    """OpenCL source of one kernel. constants are the names it may use without declaring them."""
-    assignments = ps.simp.sympy_cse(spec.assignments)
-    declared = list(declarations(spec, assignments))
-    require_distinct(["ans", *spec.reads, *(name for _, name, _ in declared)], constants)
-    body = [f"const {kind} {name} = {value};" for kind, name, value in declared]
-    body += [f"ans[{a.lhs.index[0]}] = {code(a.rhs)};" for a in assignments.main_assignments]
-    point_args = ["__global real_t* restrict ans"] + [f"const stencil_t {f}" for f in spec.reads]
-    args = (["const real3 inv_dxyz_", f"__global real_t* restrict {spec.written}", f"const long4 {spec.written}_frame_"]
+def entry(spec, answers, step):
+    """The kernel, or the one that makes a step."""
+    args = (["const real3 inv_dxyz_"] + ["const real_t dt_"] * step
+            + [a for f in spec.written for a in (f"__global real_t* restrict {f}", f"const long4 {f}_frame_")]
             + [a for f in spec.reads for a in (f"__global const real_t* restrict {f}", f"const long4 {f}_frame_")])
-    calls = ([f"{spec.written} + offset_of({spec.written}_frame_, this_point())"]
-             + [f"stencil_at({f}, {f}_frame_, this_point(), inv_dxyz_)" for f in spec.reads])
+    calls = [*answers.values()] + [f"stencil_at({f}, {f}_frame_, this_point(), inv_dxyz_)" for f in spec.reads]
+    body = [f"real_t {ans}[{max(components) + 1}];" for ans, components in zip(answers.values(), spec.results.values())]
+    body.append(f"{spec.name}_point(\n        " + ",\n        ".join(calls) + ");")
+    for f, components in spec.results.items():
+        body.append(f"const long to_{f} = offset_of({f}_frame_, this_point());")
+        if step:
+            value = f.removeprefix("ddt_")
+            body.append(f"const long at_{value} = offset_of({value}_frame_, this_point());")
+        for l in components:
+            rate, there = f"{answers[f]}[{l}]", f"{l}*COMPONENT"
+            body.append(f"{f}[to_{f} + {there}] = "
+                        + (f"{value}[at_{value} + {there}] + dt_*{rate};" if step else f"{rate};"))
+    return [f"__kernel void {spec.name}{'_step' * step}(", "    " + ",\n    ".join(args) + ")", "{",
+            *("    " + line for line in body), "}", ""]
+
+
+def kernel(body, constants, repeated):
+    """OpenCL source of one kernel. constants are the names it may use without declaring them.
+
+    repeated: (name, operations, points) of the inlined names that are computed at several points.
+    """
+    spec = body.spec
+    answers = {f: "ans" if len(spec.written) == 1 else f"ans_{f}" for f in spec.written}
+    definitions, results = printed(body)
+    declared = list(declarations(body, definitions))
+    require_distinct([*answers.values(), *spec.reads, *(name for _, name, _ in declared)], constants)
+    lines = [f"const {kind} {name} = {value};" for kind, name, value in declared]
+    lines += [f"{answers[a.field.name]}[{a.index[0]}] = {text};" for a, text in results]
+    point_args = [f"real_t* {ans}" for ans in answers.values()] + [f"const stencil_t {f}" for f in spec.reads]
     return "\n".join([
+        f"// {body.strategy}: {body.operations} operations, {len(body.loads)} loads, {len(results)} stores, "
+        f"at most {body.live_values} live values",
+        *(f"// {name} ({cost} operations) is computed at {points} points. A declared field that contains it is computed once."
+          for name, cost, points in repeated),
         f"static inline void {spec.name}_point(", "    " + ",\n    ".join(point_args) + ")", "{",
-        *("    " + line for line in body), "}", "",
-        f"__kernel void {spec.name}(", "    " + ",\n    ".join(args) + ")", "{",
-        f"    {spec.name}_point(", "        " + ",\n        ".join(calls) + ");", "}", ""])
+        *("    " + line for line in lines), "}", "",
+        *entry(spec, answers, step=False), *(entry(spec, answers, step=True) if spec.is_rate else [])])

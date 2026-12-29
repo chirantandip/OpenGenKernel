@@ -80,12 +80,12 @@ frame_t layout_t::frame() const
 {
     const index3_t strides{stride(0), stride(1), stride(2)};
     const index3_t corner{halo_width(0), halo_width(1), halo_width(2)};
-    return frame_t{strides, 0}.moved_to(corner);
+    return frame_t{strides, component_step(), 0}.moved_to(corner);
 }
 
 long layout_t::pitch(int axis) const
 {
-    long distance = components;
+    long distance = order == order_t::together ? components : 1;
     for (int inner = 2; inner > axis; --inner) distance *= padded(inner);
     return distance;
 }

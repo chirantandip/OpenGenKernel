@@ -5,6 +5,7 @@
 // the class in the main.hpp of a cache folder, for one set of equations.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,8 +34,12 @@ public:
     // Compute every stored field and every rate from the current values.
     virtual void compute_rates() = 0;
 
+    // Make a step of explicit Euler in the same pass over the grid, if the solver has kernels for it.
+    // Returns false if not, without a change. Afterwards the rates have no meaning.
+    virtual bool make_step(real_t) { return false; }
+
     const std::vector<evolved_t>& evolved() const { return evolved_; }
-    std::vector<const ndfield_t*> declared() const;        // all fields but the rates
+    std::vector<const ndfield_t*> state() const;        // what a run needs to continue: no rates, no computed fields
 
     // The field an initial state can be given to: one that no kernel computes.
     ndfield_t& input(const std::string& name) const;
@@ -54,7 +59,9 @@ protected:
     // ---- for compute_rates
 
     void fill_halo(ndfield_t& field) { ogk::fill_halo(field, boundaries_); }        // before a kernel reads neighbours
-    void launch(const std::string& kernel, ndfield_t& output, const std::vector<const ndfield_t*>& inputs);
+    bool has_kernel(const std::string& kernel) const { return kernels_.contains(kernel); }
+    void launch(const std::string& kernel, const std::vector<ndfield_t*>& outputs,
+                const std::vector<const ndfield_t*>& inputs, std::optional<real_t> dt = {});
 
 private:
     const kernels_t         kernels_;

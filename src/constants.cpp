@@ -127,6 +127,36 @@ void read_size(const settings_t& assigned, const std::string& name, int& size, i
 
 // ---- for the kernels
 
+std::vector<int> pattern_of(const tensor_t& tensor)
+{
+    if (tensor.shape.empty()) return {tensor.values.front() != 0};
+    std::vector<real_t> sizes;        // the first entry of each size
+    std::vector<int> pattern;
+    for (real_t x : tensor.values) {
+        if (x == 0 || std::abs(x) == 1) {
+            pattern.push_back(static_cast<int>(x));
+            continue;
+        }
+        size_t n = 0;
+        while (n < sizes.size() && std::abs(sizes[n]) != std::abs(x)) ++n;
+        if (n == sizes.size()) sizes.push_back(x);
+        const int number = static_cast<int>(n) + 2;
+        pattern.push_back(x == sizes[n] ? number : -number);
+    }
+    return pattern;
+}
+
+bool fits(const tensor_t& tensor, const std::vector<int>& pattern)
+{
+    if (tensor.values.size() != pattern.size()) return false;
+    std::map<int, real_t> value_of{{0, real_t(0)}, {1, real_t(1)}};
+    for (size_t i = 0; i < pattern.size(); ++i) {
+        const real_t x = pattern[i] < 0 ? -tensor.values[i] : tensor.values[i];
+        if (value_of.emplace(std::abs(pattern[i]), x).first->second != x) return false;
+    }
+    return true;
+}
+
 std::string entry_name(const std::string& name, const tensor_t& tensor, size_t entry)
 {
     std::string indices;

@@ -56,16 +56,28 @@ static void launch(backend_t& backend, const std::string& kernel, const index3_t
     backend.launcher.launch(backend.field_kernels.at(kernel), range, arguments);
 }
 
+static int component_step(const ndfield_t& field) { return static_cast<int>(field.layout.component_step()); }
+
 ndfield_t& operator+=(ndfield_t& y, const scaled_field_t& x)
 {
-    launch(y.backend, "axpy", y.layout.points, {y.view(), x.factor, x.field.view(), y.layout.components});
+    launch(y.backend, "axpy", y.layout.points,
+           {y.view(), x.factor, x.field.view(), y.layout.components, component_step(y)});
     return y;
 }
+
+void set_to_sum(ndfield_t& y, const ndfield_t& x, const scaled_field_t& change)
+{
+    launch(y.backend, "sum", y.layout.points,
+           {y.view(), x.view(), change.factor, change.field.view(), y.layout.components, component_step(y)});
+}
+
+void swap_values(ndfield_t& a, ndfield_t& b) { std::swap(a.buffer_, b.buffer_); }
 
 void copy(const ndfield_t& from, const index3_t& from_point, ndfield_t& to, const index3_t& to_point,
           const index3_t& range)
 {
-    launch(to.backend, "copy", range, {from.view_from(from_point), to.view_from(to_point), to.layout.components});
+    launch(to.backend, "copy", range,
+           {from.view_from(from_point), to.view_from(to_point), to.layout.components, component_step(to)});
 }
 
 void copy(const ndfield_t& from, ndfield_t& to) { copy(from, {0, 0, 0}, to, {0, 0, 0}, to.layout.points); }
@@ -77,7 +89,8 @@ void negate(ndfield_t& field, int component, const index3_t& point, const index3
 
 void fill(ndfield_t& field, real_t value)
 {
-    launch(field.backend, "fill", field.layout.points, {field.view(), value, field.layout.components});
+    launch(field.backend, "fill", field.layout.points,
+           {field.view(), value, field.layout.components, component_step(field)});
 }
 
 }  // namespace ogk

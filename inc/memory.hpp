@@ -8,6 +8,7 @@
 
 #include <concepts>
 #include <cstddef>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -30,14 +31,26 @@ concept is_memory = requires(Memory memory, typename Memory::buffer_t buffer, st
 // ---- OpenCL device, shared by its memory, compiler and launcher
 
 enum class device_t { gpu, cpu, any };      // any: a GPU if there is one, else a CPU
+enum class math_t { fast, strict };         // strict: no option that lets the compiler change the rounding
+
+// The HPC_ settings of a .code file.
+struct hpc_t
+{
+    device_t                device        = device_t::any;
+    int                     number        = 0;        // which of the devices of that kind
+    std::optional<index3_t> workgroup     = {};       // work items along x, y, z; empty: the launcher chooses
+    math_t                  math          = math_t::fast;
+    int                     max_registers = 0;        // for each work item; 0: the driver chooses
+};
 
 struct opencl_device_t
 {
+    hpc_t            settings;
     cl::Device       device;
     cl::Context      context{device};
     cl::CommandQueue queue{context, device};
 
-    explicit opencl_device_t(device_t kind);
+    explicit opencl_device_t(const hpc_t& hpc);
 };
 
 // ---- OpenCL memory

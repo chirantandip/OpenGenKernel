@@ -1,0 +1,109 @@
+// Kobayashi's model of a dendrite: a crystal that grows into an undercooled melt, with 4-fold symmetry.
+//
+// The crystal releases heat, which must flow away through the melt. Tips do this best, so they run ahead and become
+// arms along the crystal axes: 4 arms on a 2D mesh, 6 on a 3D mesh. This is the model of
+//   R. Kobayashi, Physica D 63 (1993) 410, https://doi.org/10.1016/0167-2789(93)90120-P
+// without its random noise, which makes more side branches.
+
+SOLVER kobayashi;
+
+# declarations
+
+SCALAR_t  Epsilon;                  // thickness of the surface
+SCALAR_t  TwoFold;                  // strengths of the anisotropies of the surface
+SCALAR_t  Cubic;                    //   cubic is 4-fold about each of the axes X, Y, Z
+SCALAR_t  Hexagonal;
+SCALAR_t  Tau;                      // relaxation time of the phase field
+SCALAR_t  Alpha;                    // strength of the undercooling, below 1
+SCALAR_t  Gamma;                    // how fast the undercooling saturates
+SCALAR_t  Melting;                  // melting temperature
+SCALAR_t  LatentHeat;               // latent heat; more makes thinner arms, below about 3 they join to an octahedron
+SCALAR_t  SmallGradient;            // keeps the normal finite where there is no surface
+TENSOR_t  Rotation[space, space];   // turns the crystal axes X, Y, Z
+
+NDFIELD_t phi;                      // 1 in the crystal, 0 in the melt
+NDFIELD_t T;                        // temperature; the cold melt has 0
+
+# equations
+
+// k, l are the axes x, y, z.
+
+SOLVERLOOP
+{
+// unit normal of the surface, and the same in the crystal axes, which are the columns of Rotation
+slope[k]     = DIFF(phi, k);
+ncap[k]      = slope[k] / SQRT(slope[l] * slope[l] + SmallGradient);
+mcap[k]      = Rotation[l,k] * ncap[l];
+
+// the anisotropy function of acaniso.code, of mcap = (X, Y, Z)
+X            = mcap[x];
+Y            = mcap[y];
+Z            = mcap[z];
+a            = 1 + TwoFold   * (2 * POW(X, 2) - 1)
+                 + Cubic     * (4 * (POW(X, 4) + POW(Y, 4) + POW(Z, 4)) - 3)
+                 + Hexagonal * (POW(X, 6) - 15 * POW(X, 4) * POW(Y, 2) + 15 * POW(X, 2) * POW(Y, 4) - POW(Y, 6));
+thickness    = Epsilon * a;
+
+// the part of the variational derivative that comes from the dependence of the thickness on the normal
+torque       = DIFF(thickness * DERIVATIVE(thickness, slope[k]) * slope[l] * slope[l], k);
+
+undercooling = (Alpha / 3.14159265) * ATAN(Gamma * (Melting - T));
+
+rate         = (DIV(POW(thickness, 2) * GRAD(phi)) + torque + phi * (1 - phi) * (phi - 0.5 + undercooling)) / Tau;
+
+DDT(phi)     = rate;
+DDT(T)       = LAPLACIAN(T) + LatentHeat * rate;
+}
+
+# values of the constants
+
+ASSIGN Epsilon       = 0.01;
+// The equations are well-posed only for strengths below 1/3 (two-fold), 1/15 (cubic) and 1/35 (hexagonal).
+ASSIGN TwoFold       = 0.0;
+ASSIGN Cubic         = 0.05;
+ASSIGN Hexagonal     = 0.0;
+ASSIGN Tau           = 0.0003;
+ASSIGN Alpha         = 0.9;
+ASSIGN Gamma         = 10.0;
+ASSIGN Melting       = 1.0;
+ASSIGN LatentHeat    = 5.0;         // more needs a smaller time step
+ASSIGN SmallGradient = 1e-6;
+ASSIGN Rotation      = ROTATION_MATRIX(0, 0, 0);        // about x, then y, then z, in degrees
+
+# mesh
+
+MESH_CELLS      = {256, 256, 256};  // an axis with 1 cell is switched off
+MESH_SPACING    = {0.03, 0.03, 0.03}; // or MESH_SIZE
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
+
+# kernels
+
+KERNEL_ORDER    = 2;                // order of the finite differences: 2, 4, 6, ...
+KERNEL_OPTIMIZE = auto;             // auto, least_operations, least_memory, least_registers, none
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = euler;      // euler, rk2, rk4
+SOLVERLOOP_DT         = 0.00005;
+SOLVERLOOP_NSTEPS     = 12000;      // later the arms touch their copies across the periodic boundaries
+SOLVERLOOP_NSAVE      = 2000;       // steps between saving every field with a DDT
+SOLVERLOOP_NCHECK     = 2000;       // steps between printing mean, min and max
+
+# initial condition
+
+INITFIELD phi = sphere(1, 0, 0.12, 0.03);       // inside, outside, radius, width; T starts at 0
+
+// To continue a run instead, from a saved step. Every field with a DDT needs its line, or it starts at zero:
+// INITFIELD phi = SOLVERLOOP_STEP:2000;
+// INITFIELD T = SOLVERLOOP_STEP:2000;
+// or from files, such as
+// INITFIELD phi = ../output/kobayashi/data/phi_2000.vti;
+
+# device and paths
+
+HPC_DEVICE_TYPE = any;                   // gpu, cpu, any
+HPC_WORKGROUP_SIZE = {1, 8, 32};         // points along x, y, z that are computed as one group, or auto
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/kobayashi/data;     // saved fields: phi_2000.vti
+CACHE_PATH  = ../output/kobayashi/cache;    // kernels, and a program for this solver only that you can edit

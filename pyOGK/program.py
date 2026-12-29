@@ -10,7 +10,7 @@ TEMPLATES = sorted((pathlib.Path(__file__).parent / "template").iterdir())
 def roles(low):
     """(role, field, ...) for each field; the rate of a field is named with it."""
     evolved = {e.target for e in low.ddts}
-    for field in low.p.fields:
+    for field in low.fields:
         if field in evolved:
             yield "evolves", field, f"ddt_{field}"
         else:
@@ -19,14 +19,15 @@ def roles(low):
 
 def steps(low, specs):
     """What computing the rates takes, in execution order. A halo is filled as soon as its field has its values."""
-    stored = [s.written for s in specs]
-    for field in low.p.fields:
+    stored = [w for s in specs for w in s.written]
+    for field in low.fields:
         if field not in stored:
             yield "fill_halo", field
-    for s in specs:
-        yield "launch", s.name, s.written, *s.reads
-        if s.written in low.p.fields:
-            yield "fill_halo", s.written
+    for n, s in enumerate(specs):
+        yield "launch", s.name, ",".join(s.written), *s.reads
+        for field in s.written:
+            if field in low.fields and not any(field in later.written for later in specs[n + 1:]):
+                yield "fill_halo", field
 
 
 # ---- C++
@@ -67,8 +68,9 @@ def make(low, field):
 
 def statement(step):
     match step:
-        case "launch", kernel, output, *inputs:
-            return f'launch("{kernel}", {output}, {{{", ".join("&" + i for i in inputs)}}});'
+        case "launch", kernel, outputs, *inputs:
+            written, read = (", ".join("&" + f for f in fields) for fields in (outputs.split(","), inputs))
+            return f'launch("{kernel}", {{{written}}}, {{{read}}});'
         case function, *fields:
             return f"{function}({', '.join(fields)});"
 

@@ -25,7 +25,8 @@ typedef REAL          real_t;
 typedef JOIN(REAL, 3) real3;
 
 // A field seen from one grid point: component l at the x+1 neighbour is
-// data[stride.x + l].
+// data[stride.x + l*COMPONENT]. COMPONENT is defined with the constants: 1 if the
+// components of a point are together.
 typedef struct {
     __global const real_t* data;
     long3 stride;
@@ -56,16 +57,28 @@ static inline stencil_t stencil_at(__global const real_t* field, long4 frame, lo
 
 // ---- OpenCL compiler
 
-static std::string options()
+static bool has_extension(const cl::Device& device, const std::string& name)
 {
-    return real_is_float ? "-cl-std=CL1.2 -DREAL=float -cl-single-precision-constant"
-                         : "-cl-std=CL1.2 -DREAL=double";
+    return device.getInfo<CL_DEVICE_EXTENSIONS>().find(name) != std::string::npos;
+}
+
+static std::string options(const opencl_device_t& on)
+{
+    std::string text = real_is_float ? "-cl-std=CL1.2 -DREAL=float -cl-single-precision-constant"
+                                     : "-cl-std=CL1.2 -DREAL=double";
+    if (on.settings.math == math_t::fast) text += " -cl-fast-relaxed-math -cl-denorms-are-zero";
+    if (on.settings.max_registers > 0) {
+        if (!has_extension(on.device, "cl_nv_compiler_options"))
+            throw std::runtime_error("HPC_MAX_REGISTERS works only with the OpenCL of NVIDIA");
+        text += " -cl-nv-maxrregcount=" + std::to_string(on.settings.max_registers);
+    }
+    return text;
 }
 
 static cl::Program built(const opencl_device_t& on, cl::Program program)
 {
     try {
-        program.build(on.device, options().c_str());
+        program.build(on.device, options(on).c_str());
     } catch (const cl::Error&) {
         throw std::runtime_error("OpenCL build failed\n" + program.getBuildInfo<CL_PROGRAM_BUILD_LOG>(on.device));
     }
@@ -89,7 +102,7 @@ using binary_t = std::vector<unsigned char>;
 static std::string first_line(const opencl_device_t& on, const std::string& source, const std::string& binary)
 {
     const std::string made_from = on.device.getInfo<CL_DEVICE_NAME>() + on.device.getInfo<CL_DEVICE_VERSION>() +
-                                  on.device.getInfo<CL_DRIVER_VERSION>() + options() + source;
+                                  on.device.getInfo<CL_DRIVER_VERSION>() + options(on) + source;
     return hash_of(made_from) + " " + hash_of(binary) + "\n";
 }
 

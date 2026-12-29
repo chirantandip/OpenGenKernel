@@ -5,6 +5,8 @@ OpenCL C++ Finite-Difference PDE Kernel Generator (made with AI)
 
 Six of the files in `examples/`. Top: `acaniso.code`, `kobayashi.code` and `turing.code`.
 Bottom: `flow.code`, `heat.code` and `twophase.code`. Each picture has its own time scale.
+The dendrite is a larger run of `kobayashi.code`: one eighth of it was computed with 672^3 cells
+and reflecting boundaries, and mirrored to 1344^3.
 
 Write a partial differential equation in Einstein notation in a plain `.code`
 file, and run it on a GPU or CPU. [pystencils](https://pypi.org/project/pystencils/)
@@ -30,13 +32,13 @@ DDT(c[i]) = DIV(Mobility[i,j] * GRAD(mu[j]));
 | `turing.code` | reaction and diffusion of two substances that make a pattern of spots |
 | `twophase.code` | two liquids that separate and flow |
 
-The folders `examples/ch/` and `examples/ac/` have the C++ programs generated from them.
+Each has a folder of the same name, such as `examples/ch/`, with the C++ program generated from it.
 
 | Document | Content |
 |---|---|
 | [doc/idea.md](doc/idea.md) | what the project is for, and how equations become a run |
 | [doc/language.md](doc/language.md) | everything a `.code` file can contain |
-| [doc/benchmark.md](doc/benchmark.md) | run time and accuracy of euler, rk2 and rk4, in float and double |
+| [doc/benchmark.md](doc/benchmark.md) | run time of the optimized kernels, and accuracy of euler, rk2 and rk4 in float and double |
 
 ## What it needs
 

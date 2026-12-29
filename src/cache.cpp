@@ -101,6 +101,14 @@ static void require_zeros(const std::vector<std::string>& zeros, const values_t&
                                          "so they do not use it; generate them again");
 }
 
+static void require_patterns(const std::map<std::string, std::vector<int>>& patterns, const values_t& values)
+{
+    for (const auto& [name, pattern] : patterns)
+        if (!values.contains(name) || !fits(values.at(name), pattern))
+            throw std::runtime_error("other entries of " + name + " were equal, 1 or -1 when the kernels were "
+                                     "generated, and they rely on that; generate them again");
+}
+
 static void require_axes(const std::string& axes, const mesh_t& mesh)
 {
     for (char axis : mesh.axes())
@@ -111,10 +119,11 @@ static void require_axes(const std::string& axes, const mesh_t& mesh)
 
 void require_options(const std::filesystem::path& folder, const code_t& code)
 {
-    for (const auto& [name, value] : program_in(folder).options)
-        if (!code.kernel_options.contains(name) || code.kernel_options.at(name) != value)
-            throw std::runtime_error("the kernels were generated with " + name + " = " + value +
-                                     "; generate them again");
+    const settings_t made_with = program_in(folder).options;
+    if (made_with == code.kernel_options) return;
+    std::string list;
+    for (const auto& [name, value] : made_with) list += " " + name + " = " + value + ";";
+    throw std::runtime_error("the kernels were generated with other KERNEL_ settings:" + list + " Generate them again");
 }
 
 long halo_of(const std::filesystem::path& folder)
@@ -127,8 +136,11 @@ kernels_t make_kernels(const std::string& source, const values_t& values, const 
 {
     const program_t program = read_program(source);
     require_zeros(program.zeros, values);
+    require_patterns(program.patterns, values);
     require_axes(program.axes, mesh);
-    return backend.compiler.compile(defines(values) + source, compiled);
+    const long step = layout_t{mesh.points, 1, program.halo, backend.order}.component_step();
+    return backend.compiler.compile("#define COMPONENT " + std::to_string(step) + "L\n" + defines(values) + source,
+                                    compiled);
 }
 
 kernels_t load_kernels(const std::filesystem::path& folder, const values_t& values, const mesh_t& mesh,

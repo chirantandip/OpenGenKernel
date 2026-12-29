@@ -25,10 +25,11 @@ struct hpcbackend_t
     Compiler  compiler;
     Launcher  launcher;
     kernels_t field_kernels;
+    order_t   order;        // of the components of a new field
 
     template<class Device>
-    explicit hpcbackend_t(const Device& on)
-    :   memory(on), compiler(on), launcher(on), field_kernels(compiler.compile(field_kernels_source, {})) {}
+    explicit hpcbackend_t(const Device& on, order_t o = order_t::together)
+    :   memory(on), compiler(on), launcher(on), field_kernels(compiler.compile(field_kernels_source, {})), order(o) {}
 };
 
 // ---- the backend of this build; the rest of the code only uses these names
@@ -40,10 +41,15 @@ using view_t     = backend_t::view_t;
 using argument_t = backend_t::argument_t;
 using kernels_t  = backend_t::kernels_t;
 
-// ---- from a .code file: DEVICE_TYPE = gpu;
+// ---- from a .code file
+//
+//   HPC_DEVICE_TYPE    = gpu;
+//   HPC_WORKGROUP_SIZE = {1, 64, 1};
 
 extern options_t<device_t> devices;        // gpu, cpu, any
+extern options_t<math_t>   maths;          // fast, strict
+extern options_t<order_t>  orders;         // together, apart
 
-backend_t read_backend(settings_t& settings);
+backend_t read_backend(settings_t& settings, const mesh_t& mesh);
 
 }  // namespace ogk

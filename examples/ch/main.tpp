@@ -37,7 +37,7 @@ inline cahn_hilliard_t::cahn_hilliard_t(const constants_t& constants, const mesh
 inline void cahn_hilliard_t::compute_rates()
 {
     fill_halo(c);
-    launch("cahn_hilliard_mu", mu, {&c});
+    launch("cahn_hilliard_mu", {&mu}, {&c});
     fill_halo(mu);
-    launch("cahn_hilliard_ddt_c", ddt_c, {&mu});
+    launch("cahn_hilliard_ddt_c", {&ddt_c}, {&mu, &c});
 }

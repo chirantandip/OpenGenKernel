@@ -1,0 +1,75 @@
+// Reaction and diffusion of two substances that make a pattern of spots, as on the skin of animals.
+//
+// u makes more of itself and uses up v. v diffuses much faster than u, so spots of u keep a distance from each other.
+// The reactions are those of
+//   J. Schnakenberg, J. Theor. Biol. 81 (1979) 389, https://doi.org/10.1016/0022-5193(79)90042-0
+
+SOLVER schnakenberg;
+
+# declarations
+
+SCALAR_t  A;                        // supply of u
+SCALAR_t  B;                        // supply of v
+SCALAR_t  Rate;                     // speed of the reactions; 4 times slower makes the spots 2 times larger
+SCALAR_t  DiffusionU;               // diffusion coefficients; with these supplies a pattern needs
+SCALAR_t  DiffusionV;               //   DiffusionV / DiffusionU above 8.6
+
+NDFIELD_t u;                        // activator
+NDFIELD_t v;                        // substrate
+
+# equations
+
+// Without a pattern, u = A + B and v = B / POW(A + B, 2).
+
+SOLVERLOOP
+{
+reaction = POW(u, 2) * v;
+
+DDT(u)   = Rate * (A - u + reaction) + DiffusionU * LAPLACIAN(u);
+DDT(v)   = Rate * (B - reaction)     + DiffusionV * LAPLACIAN(v);
+}
+
+# values of the constants
+
+ASSIGN A          = 0.1;
+ASSIGN B          = 0.9;
+ASSIGN Rate       = 0.25;
+ASSIGN DiffusionU = 1.0;
+ASSIGN DiffusionV = 20.0;
+
+# mesh
+
+MESH_CELLS      = {128, 128, 1};    // an axis with 1 cell is switched off
+MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE = {128, 128, 1};
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
+
+# kernels
+
+KERNEL_ORDER    = 2;                // order of the finite differences: 2, 4, 6, ...
+KERNEL_OPTIMIZE = auto;             // auto, least_operations, least_memory, least_registers, none
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = euler;      // euler, rk2, rk4
+SOLVERLOOP_DT         = 0.01;
+SOLVERLOOP_NSTEPS     = 100000;
+SOLVERLOOP_NSAVE      = 20000;      // steps between saving every field with a DDT
+SOLVERLOOP_NCHECK     = 20000;      // steps between printing mean, min and max
+
+# initial condition
+
+INITFIELD u = noise(1.0, 0.01, 1);      // mean, amplitude, seed
+INITFIELD v = noise(0.9, 0.01, 2);
+// To continue a run instead, from a saved step. Every field with a DDT needs its line, or it starts at zero:
+// INITFIELD u = SOLVERLOOP_STEP:20000;
+// INITFIELD v = SOLVERLOOP_STEP:20000;
+// or from files, such as
+// INITFIELD u = ../output/turing/data/u_20000.vti;
+
+# device and paths
+
+HPC_DEVICE_TYPE = any;                   // gpu, cpu, any
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/turing/data;     // saved fields: u_20000.vti
+CACHE_PATH  = ../output/turing/cache;    // kernels, and a program for this solver only that you can edit

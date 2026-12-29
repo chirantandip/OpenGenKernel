@@ -1,5 +1,6 @@
 #include "generic_solver.hpp"
 
+#include <algorithm>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -44,12 +45,16 @@ static void read_entry(std::istream& words, program_t& program)
     if (kind == "halo") words >> program.halo;
     else if (kind == "axes") words >> program.axes;
     else if (kind == "zero") program.zeros = read_names(words);
+    else if (kind == "pattern") {
+        std::vector<int>& pattern = program.patterns[read_name(words)];
+        for (int number; words >> number;) pattern.push_back(number);
+    }
     else if (kind == "field") program.fields.push_back(read_field(words));
     else if (kind == "evolves") program.evolved.push_back(evolution_t{read_name(words), read_name(words)});
     else if (kind == "stores") program.stored.push_back(read_name(words));
     else if (kind == "given") program.given.push_back(read_name(words));
-    else if (kind == "fill_halo") program.steps.push_back(step_t{"", read_name(words), {}});
-    else if (kind == "launch") program.steps.push_back(step_t{read_name(words), read_name(words), read_names(words)});
+    else if (kind == "fill_halo") program.steps.push_back(step_t{"", {read_name(words)}, {}});
+    else if (kind == "launch") program.steps.push_back(step_t{read_name(words), split(read_name(words), ','), read_names(words)});
     else if (kind == "option") {
         const std::string name = read_name(words);
         program.options[name] = read_rest(words);
@@ -91,18 +96,36 @@ generic_solver_t::generic_solver_t(const program_t& program, kernels_t kernels, 
     for (const std::string& name : program.given) given(fields_.at(name));
 }
 
-void generic_solver_t::compute_rates()
+void generic_solver_t::run(std::optional<real_t> dt)
 {
-    for (const auto& [kernel, name, input_names] : steps_) {
-        ndfield_t& field = fields_.at(name);
+    for (const auto& [kernel, output_names, input_names] : steps_) {
+        std::vector<ndfield_t*> outputs;
+        for (const std::string& output : output_names) outputs.push_back(&fields_.at(output));
         if (kernel.empty()) {
-            fill_halo(field);
+            fill_halo(*outputs.front());
             continue;
         }
         std::vector<const ndfield_t*> inputs;
         for (const std::string& input : input_names) inputs.push_back(&fields_.at(input));
-        launch(kernel, field, inputs);
+        if (dt && has_kernel(kernel + "_step")) launch(kernel + "_step", outputs, inputs, *dt);
+        else launch(kernel, outputs, inputs);
     }
+}
+
+// The kernels read the old values of every field, because the new ones take their place only at the end.
+bool generic_solver_t::make_step(real_t dt)
+{
+    const auto writes_rate = [&](const step_t& step) {
+        return !step.kernel.empty() && std::any_of(evolved().begin(), evolved().end(), [&](const evolved_t& field) {
+            return std::any_of(step.outputs.begin(), step.outputs.end(),
+                               [&](const std::string& output) { return &fields_.at(output) == &field.rate; });
+        });
+    };
+    for (const step_t& step : steps_)
+        if (writes_rate(step) && !has_kernel(step.kernel + "_step")) return false;
+    run(dt);
+    for (const auto& [value, rate] : evolved()) swap_values(value, rate);
+    return true;
 }
 
 }  // namespace ogk

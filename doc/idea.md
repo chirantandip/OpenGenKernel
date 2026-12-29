@@ -60,9 +60,10 @@ form:
 - **A result to continue from.** What comes out is a short C++ and OpenCL program
   for one solver, made to be read and edited.
 
-It does not compete on speed. Larger tools optimise across grid points and time
-steps, and run on many devices; OpenGenKernel generates straightforward kernels
-and leaves the rest to pystencils and the OpenCL compiler.
+Larger tools optimise across time steps, and run on many devices. OpenGenKernel
+optimises within one evaluation of the equations: it shares work between
+components and terms, and fuses kernels (`KERNEL_OPTIMIZE` in
+[language.md](language.md)). Whether an expression gets a temporary field is your choice.
 
 ## From equations to a run
 
@@ -82,22 +83,23 @@ and leaves the rest to pystencils and the OpenCL compiler.
 1. `main` splits the file into equations, constants and settings.
 2. If the cache folder does not fit the equations, `main` starts `pyOGK`. It
    parses the equations, writes out the sums over indices, replaces derivatives
-   by finite differences, lets pystencils find common subexpressions, and prints
-   the result as OpenCL.
+   by finite differences, simplifies the result (`pyOGK/optimize.py`), and prints
+   it as OpenCL.
 3. OpenCL compiles the kernels for the device, with the constants as numbers in
    the source.
 4. `main` runs the time loop.
 
 Python is needed only in step 2. The kernels are generated again only if the
 equations, a `KERNEL_` setting such as the order of the finite differences, a size
-such as the number of components, or the set of constants that are zero changes.
+such as the number of components, or the pattern of the constants (which entries are
+0, 1 or equal) changes.
 Another value, mesh, time step or device uses the same `kernel.cl`.
 
 ## Design
 
 **Few kernels, plain fields.** Each stored field and each time derivative gets
-one kernel. A field is one buffer, with the components of a point next to each
-other and a halo around the grid. The halo is filled before a kernel reads
+one kernel, or shares one with others that read the same fields. A field is one buffer with a halo around the grid. The components
+of a point are next to each other, or each component is apart (`HPC_FIELD_LAYOUT`). The halo is filled before a kernel reads
 neighbours, so the kernels know nothing about boundary conditions.
 
 **Parts that can be exchanged.** Each kind of choice has one type in C++, and
@@ -115,7 +117,8 @@ its options are listed by name in a table:
 A new option is one function and one line in its table. From then on a `.code`
 file can use its name.
 
-**A backend made of parts.** What computes is chosen when the project is compiled.
+**A backend made of parts.** What computes is chosen when the project is compiled; the
+`HPC_` settings of a `.code` file adjust it.
 `inc/hpcbackend.hpp` puts three parts together:
 
 ```cpp
