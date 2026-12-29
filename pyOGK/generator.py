@@ -2,11 +2,11 @@
 
 kernel.cl begins with a description of the kernels; inc/generic_solver.hpp tells what it contains.
 """
-from .emit import kernel
+from .emit import at_interface, kernel
 from .lower import Lowering
-from .optimize import optimized
+from .optimize import in_bulk, optimized, reads_neighbors
 from .options import read_options, strategies
-from .parse import bind, parse_code
+from .parse import ParseError, bind, parse_code
 from .program import program_files, roles, steps
 
 
@@ -20,6 +20,20 @@ def description(low, specs, axes, settings):
     yield from (("reflect", f, *axes_of_components) for f, axes_of_components in low.reflections().items())
     yield from roles(low)
     yield from steps(low, specs)
+
+
+def kernels(low, bodies, axes, interface):
+    """OpenCL source of the kernels. interface: None, or the field and the tolerance of KERNEL_INTERFACE_SOLVE."""
+    field, tolerance = interface or (None, None)
+    branches = [reads_neighbors(b.spec, field) for b in bodies]
+    if interface and not any(branches):
+        raise ParseError(f"KERNEL_INTERFACE_SOLVE = {field}: " + (
+            "no kernel reads it at neighbor points" if field in low.fields else
+            f"it is not a stored field; there are {', '.join(low.fields)}"))
+    if interface:
+        yield at_interface(low.components[field], axes, tolerance)
+    for b, branch in zip(bodies, branches):
+        yield kernel(b, low.constants(), low.repeated(b.spec), field, in_bulk(b, field) if branch else None)
 
 
 def generate(equations, axes, cache_path, package, settings, constants):
@@ -37,5 +51,5 @@ def generate(equations, axes, cache_path, package, settings, constants):
     bodies = optimized(specs, strategy.get)
     specs = [b.spec for b in bodies]
     lines = ["//@ " + " ".join(map(str, words)) for words in description(low, specs, axes, settings)]
-    return {"kernel.cl": "\n".join([*lines, "", *(kernel(b, low.constants(), low.repeated(b.spec)) for b in bodies)]),
+    return {"kernel.cl": "\n".join([*lines, "", *kernels(low, bodies, axes, options["KERNEL_INTERFACE_SOLVE"])]),
             **program_files(low, specs, cache_path, package)}

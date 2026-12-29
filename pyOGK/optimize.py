@@ -20,6 +20,8 @@ from functools import cached_property
 import pystencils as ps
 import sympy as sp
 
+from .parse import ParseError
+
 # Rules of thumb from measurements on an NVIDIA GPU (doc/benchmark.md); other devices differ.
 MOST_FUSED = 150         # auto fuses kernels up to this number of live values
 MOST_SPLIT = 80          # least_registers splits a kernel that has more
@@ -305,6 +307,24 @@ def body(spec, strategy):
     if strategy == NONE:
         return plain(spec)
     return min((rewritten(spec, strategy, collect) for collect in (False, True)), key=lambda b: b.operations)
+
+
+# ---- cells away from an interface
+
+def reads_neighbors(spec, field):
+    return any(a.field.name == field and any(a.offsets) for a in spec.accesses)
+
+
+def in_bulk(whole, field):
+    """The Body for the cells where the field is constant around the cell: its neighbor values become the one of the cell."""
+    spec = whole.spec
+    center = {a: a.get_shifted(*(-o for o in a.offsets)) for a in spec.accesses if a.field.name == field}
+    main, inner = ([ps.Assignment(a.lhs, a.rhs.xreplace(center)) for a in some]
+                   for some in (spec.assignments.main_assignments, spec.assignments.subexpressions))
+    if any(a.rhs.has(sp.nan, sp.zoo, sp.oo, -sp.oo) for a in main + inner):
+        raise ParseError(f"KERNEL_INTERFACE_SOLVE: {spec.name} divides by 0 where {field} is constant. "
+                         "Add a small number to that denominator")
+    return body(replace(spec, assignments=ps.AssignmentCollection(main, inner)), whole.strategy)
 
 
 # ---- fusing and splitting

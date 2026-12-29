@@ -80,6 +80,7 @@ MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
 
 KERNEL_ORDER    = 2;                // order of the finite differences: 2, 4, 6, ...
 KERNEL_OPTIMIZE = auto;             // auto, least_operations, least_memory, least_registers, none
+KERNEL_INTERFACE_SOLVE = phi, 1e-6; // full equations only where phi changes by more than this between neighbor cells
 
 # time loop
 

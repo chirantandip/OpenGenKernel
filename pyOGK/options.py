@@ -2,6 +2,7 @@
 
 C++ passes them on without knowing them. A new one needs a line in OPTIONS and its use in the generator.
 """
+import math
 import re
 
 from .optimize import AUTO, STRATEGIES
@@ -20,8 +21,21 @@ def strategy(text):
     return text
 
 
-OPTIONS = {"KERNEL_ORDER": order, "KERNEL_OPTIMIZE": strategy}        # name -> function that reads the value
-DEFAULTS = {"KERNEL_OPTIMIZE": AUTO}
+def interface(text):
+    """phi, 1e-6 -> ("phi", 1e-06)"""
+    match = re.fullmatch(r"(\w+)\s*,\s*(\S+)", text)
+    try:
+        field, tolerance = match[1], float(match[2])
+    except (TypeError, ValueError):
+        raise ParseError(f"KERNEL_INTERFACE_SOLVE = {text}: it needs a field and a tolerance, such as phi, 1e-6")
+    if not 0 < tolerance < math.inf:
+        raise ParseError(f"KERNEL_INTERFACE_SOLVE = {text}: the tolerance must be a finite number larger than 0")
+    return field, tolerance
+
+
+# name -> function that reads the value
+OPTIONS = {"KERNEL_ORDER": order, "KERNEL_OPTIMIZE": strategy, "KERNEL_INTERFACE_SOLVE": interface}
+DEFAULTS = {"KERNEL_OPTIMIZE": AUTO, "KERNEL_INTERFACE_SOLVE": None}
 FOR_ONE_FIELD = re.compile(r"(KERNEL_OPTIMIZE)\[(\w+)\]")               # KERNEL_OPTIMIZE[mu]
 
 

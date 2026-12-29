@@ -27,7 +27,7 @@ from .parse import AXES, ParseError
 
 # The names in the prelude and in the kernels below. A constant is a macro, so it would replace them.
 OWN_NAMES = {"x", "y", "z", "w", "xyz", "data", "stride", "inv_dxyz", "real_t", "real3", "long3", "long4", "stencil_t",
-             "this_point", "offset_of", "stencil_at", "COMPONENT"}
+             "this_point", "offset_of", "stencil_at", "COMPONENT", "at_interface"}
 
 
 class OpenCLPrinter(C99CodePrinter):
@@ -157,21 +157,44 @@ def entry(spec, answers, step):
             *("    " + line for line in body), "}", ""]
 
 
-def kernel(body, constants, repeated):
+def at_interface(components, axes, tolerance):
+    """OpenCL source of the test that KERNEL_INTERFACE_SOLVE puts at the start of a kernel."""
+    changes = [f"(value_[{sign}f_.stride.{axis}] - value_[0])" for axis in axes for sign in ("", "-")]
+    return "\n".join([
+        "// whether the field changes between this point and its nearest neighbors; the spacing does not count",
+        "static inline bool at_interface(const stencil_t f_)", "{",
+        "    real_t sum_ = 0;",
+        f"    for (int l_ = 0; l_ < {components}; ++l_) {{",
+        "        __global const real_t* value_ = f_.data + l_*COMPONENT;",
+        "        sum_ += " + "\n              + ".join(f"{c}*{c}" for c in changes) + ";",
+        "    }",
+        f"    return sum_ > (real_t)({tolerance!r})*(real_t)({tolerance!r});", "}", ""])
+
+
+def statements(body, answers, constants):
+    """The lines that compute the answers."""
+    definitions, results = printed(body)
+    declared = list(declarations(body, definitions))
+    require_distinct([*answers.values(), *body.spec.reads, *(name for _, name, _ in declared)], constants)
+    return ([f"const {kind} {name} = {value};" for kind, name, value in declared]
+            + [f"{answers[a.field.name]}[{a.index[0]}] = {text};" for a, text in results])
+
+
+def kernel(body, constants, repeated, interface=None, bulk=None):
     """OpenCL source of one kernel. constants are the names it may use without declaring them.
 
     repeated: (name, operations, points) of the inlined names that are computed at several points.
+    interface, bulk: a field, and the Body for the cells where it is constant.
     """
     spec = body.spec
     answers = {f: "ans" if len(spec.written) == 1 else f"ans_{f}" for f in spec.written}
-    definitions, results = printed(body)
-    declared = list(declarations(body, definitions))
-    require_distinct([*answers.values(), *spec.reads, *(name for _, name, _ in declared)], constants)
-    lines = [f"const {kind} {name} = {value};" for kind, name, value in declared]
-    lines += [f"{answers[a.field.name]}[{a.index[0]}] = {text};" for a, text in results]
+    lines = statements(body, answers, constants)
+    if bulk:
+        lines = [f"if (!at_interface({interface})) {{        // {bulk.operations} operations, {len(bulk.loads)} loads",
+                 *("    " + line for line in statements(bulk, answers, constants)), "    return;", "}", *lines]
     point_args = [f"real_t* {ans}" for ans in answers.values()] + [f"const stencil_t {f}" for f in spec.reads]
     return "\n".join([
-        f"// {body.strategy}: {body.operations} operations, {len(body.loads)} loads, {len(results)} stores, "
+        f"// {body.strategy}: {body.operations} operations, {len(body.loads)} loads, {len(body.results)} stores, "
         f"at most {body.live_values} live values",
         *(f"// {name} ({cost} operations) is computed at {points} points. A declared field that contains it is computed once."
           for name, cost, points in repeated),

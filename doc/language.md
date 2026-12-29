@@ -356,6 +356,7 @@ These settings say how the kernels are generated. Changing one generates them ag
 | `KERNEL_ORDER = 4;` | order of all finite differences: 2, 4, 6, ... |
 | `KERNEL_OPTIMIZE = auto;` | what the kernels are optimized for; default `auto` |
 | `KERNEL_OPTIMIZE[mu] = least_registers;` | the same for one field. If it has a `DDT`, this is the kernel of its rate |
+| `KERNEL_INTERFACE_SOLVE = phi, 1e-6;` | optional: a field and a tolerance. The full equations are computed only at the interfaces of the field |
 
 With order p, half the spacing makes the error of the derivatives about 2^p times
 smaller, if the mesh resolves the solution well. A higher order costs more per
@@ -378,6 +379,27 @@ of the device:
 components need the mean. Only fields with the same setting are fused. All settings give the
 same result up to rounding. A comment above each kernel in `kernel.cl` has its number of
 operations, loads, stores and values kept at a time. [benchmark.md](benchmark.md) has run times.
+
+`KERNEL_INTERFACE_SOLVE` is for fields that are constant except in thin interfaces, such as a
+phase field with long equations. Each kernel that reads `phi` at neighbor points then begins with
+
+```c
+if (!at_interface(phi)) {
+    ...            // the same equations, with every neighbor value of phi equal to the one of the cell
+    return;
+}
+```
+
+- A cell is at an interface if the sum of the squared differences between `phi` and its nearest
+  neighbors is larger than the square of the tolerance. All components count. The spacing does not.
+- In the other cells, the derivatives of `phi` are 0. The rest of the equations is computed as always,
+  so another field, such as a temperature, still diffuses there.
+- It is an approximation. Changes of `phi` below the tolerance do not spread. This slows a front that
+  grows from very small values into an unstable state (`phi * (1 - phi)`, a spreading species), and
+  the slowdown falls only slowly with the tolerance. Compare with a run without the setting.
+- If the rate of a conserved field has derivatives of `phi`, its total amount is no longer exactly constant.
+- It helps only if the interfaces fill a small part of the mesh, and if the arithmetic, not the memory
+  traffic, takes much of the time. Otherwise it can be slower: measure it.
 
 ### Time loop
 

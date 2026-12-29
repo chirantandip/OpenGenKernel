@@ -43,6 +43,48 @@ All of these are for this device only.
 | `HPC_MAX_REGISTERS = 64` | 2.3 times slower for `acaniso`, else about equal |
 | temporary fields for the fluxes in `chaniso` | about 10 times slower with 1024 x 1024 cells: 28 more values per cell go through the memory |
 
+## Full equations only at the interfaces
+
+`KERNEL_INTERFACE_SOLVE = phi, 1e-6` (`c` for `chaniso`), milliseconds per step on the same GPU:
+
+| Example | Without | With | Faster by |
+|---|---|---|---|
+| `kobayashi`, 192^3 | 0.30 | 0.26 | 1.15 |
+| `kobayashi`, 256^3, as in the file | 0.67 | 0.58 | 1.16 |
+| `kobayashi`, 192^3, order 4 | 0.96 | 0.55 | 1.75 |
+| `ac`, `chaniso` | 0.023, 0.106 | 0.023, 0.107 | 1.0 |
+| `acaniso`, 128^3 | 0.81 | 0.89 | 0.91 |
+| `acaniso`, 128^3, order 4 | 5.12 | 5.32 | 0.96 |
+
+In `kobayashi`, 99 % of the cells are away from the interface. The gain at order 2 is still small, because the
+memory traffic takes most of the time: with no interface at all it would be about 1.2. In `acaniso`, the
+interfaces of 60 precipitates, with their tails down to 1e-6, fill 98 % of the mesh. The two `acaniso`
+rows thus show the cost of the test itself.
+
+Largest difference to the normal run at the end of the full examples, in float. The row "rounding" is a
+run with `KERNEL_OPTIMIZE = none` instead:
+
+| Tolerance | `kobayashi`: `phi` | `T` | position of the tip, in cells | `acaniso`: `phi` | `u` |
+|---|---|---|---|---|---|
+| rounding | 1.5e-4 | 2.6e-5 | 106.4701 | 7.9e-4 | 9.2e-6 |
+| 1e-3 | 3.4e-3 | 1.2e-3 | 106.4643 | 4.2e-3 | 1.9e-4 |
+| 1e-4 | 6.0e-4 | 1.4e-4 | 106.4708 | 1.1e-3 | 7.2e-6 |
+| 1e-6 | 1.6e-4 | 2.6e-5 | 106.4701 | 7.9e-4 | 2.3e-6 |
+
+The normal run has the tip at 106.4701. Speed of a front in one dimension, in double, against the normal run:
+
+| Tolerance | `phi * (1 - phi)` | `phi * (1 - phi) * (phi - 0.25)` |
+|---|---|---|
+| 1e-3 | -11.4 % | -0.08 % |
+| 1e-4 | -6.6 % | -0.003 % |
+| 1e-6 | -2.8 % | below 0.001 % |
+| 1e-8 | -1.4 % | below 0.001 % |
+
+The first is a front into an unstable state. Its slowdown is close to pi^2 / ln(tolerance)^2 of the speed 2,
+the result of [Brunet and Derrida](https://doi.org/10.1103/PhysRevE.56.2597) for a cutoff. Do not use the setting for such fronts.
+
+## How the kernels were compared
+
 The rates of the old and the new kernels were compared for all examples in double. The largest
 difference was 4e-14 of the largest rate. Times are medians of 5 runs of 30 steps; the first
 two columns and the last one are from different sessions.

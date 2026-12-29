@@ -1,3 +1,4 @@
+//@ option KERNEL_INTERFACE_SOLVE phi, 1e-6
 //@ option KERNEL_OPTIMIZE auto
 //@ option KERNEL_ORDER 2
 //@ halo 2
@@ -14,6 +15,22 @@
 //@ fill_halo T
 //@ launch kobayashi_ddt_phi_ddt_T ddt_phi,ddt_T phi T
 
+// whether the field changes between this point and its nearest neighbors; the spacing does not count
+static inline bool at_interface(const stencil_t f_)
+{
+    real_t sum_ = 0;
+    for (int l_ = 0; l_ < 1; ++l_) {
+        __global const real_t* value_ = f_.data + l_*COMPONENT;
+        sum_ += (value_[f_.stride.x] - value_[0])*(value_[f_.stride.x] - value_[0])
+              + (value_[-f_.stride.x] - value_[0])*(value_[-f_.stride.x] - value_[0])
+              + (value_[f_.stride.y] - value_[0])*(value_[f_.stride.y] - value_[0])
+              + (value_[-f_.stride.y] - value_[0])*(value_[-f_.stride.y] - value_[0])
+              + (value_[f_.stride.z] - value_[0])*(value_[f_.stride.z] - value_[0])
+              + (value_[-f_.stride.z] - value_[0])*(value_[-f_.stride.z] - value_[0]);
+    }
+    return sum_ > (real_t)(1e-06)*(real_t)(1e-06);
+}
+
 // auto: 418 operations, 32 loads, 2 stores, at most 34 live values
 // a (98 operations) is computed at 7 points. A declared field that contains it is computed once.
 static inline void kobayashi_ddt_phi_ddt_T_point(
@@ -22,6 +39,26 @@ static inline void kobayashi_ddt_phi_ddt_T_point(
     const stencil_t phi,
     const stencil_t T)
 {
+    if (!at_interface(phi)) {        // 44 operations, 8 loads
+        const long3 str_T = T.stride;
+        const real_t idx2_0 = phi.inv_dxyz.x*phi.inv_dxyz.x;
+        const real_t idx2_1 = phi.inv_dxyz.y*phi.inv_dxyz.y;
+        const real_t idx2_2 = phi.inv_dxyz.z*phi.inv_dxyz.z;
+        const real_t T0_m1_0_0 = T.data[-str_T.x];
+        const real_t T0_0_m1_0 = T.data[-str_T.y];
+        const real_t T0_0_0_m1 = T.data[-str_T.z];
+        const real_t T0_0_0_0 = T.data[0];
+        const real_t T0_0_0_1 = T.data[str_T.z];
+        const real_t T0_0_1_0 = T.data[str_T.y];
+        const real_t T0_1_0_0 = T.data[str_T.x];
+        const real_t phi0_0_0_0 = phi.data[0];
+        const real_t xi_4 = phi0_0_0_0*(phi0_0_0_0 - 1)*(-phi0_0_0_0 + 0.31830988654751274*Alpha*atan(Gamma*(T0_0_0_0 - Melting)) + 0.5)*((1.0/Tau));
+        const real_t xi_5 = -2*T0_0_0_0;
+        const real_t xi_9 = LatentHeat*xi_4 + idx2_0*(T0_1_0_0 + T0_m1_0_0 + xi_5) + idx2_1*(T0_0_1_0 + T0_0_m1_0 + xi_5) + idx2_2*(T0_0_0_m1 + T0_0_0_1 + xi_5);
+        ans_ddt_phi[0] = xi_4;
+        ans_ddt_T[0] = xi_9;
+        return;
+    }
     const long3 str_T = T.stride;
     const long3 str_phi = phi.stride;
     const real_t idx_0 = phi.inv_dxyz.x;
