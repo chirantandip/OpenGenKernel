@@ -1,0 +1,115 @@
+// Dendrite of a dilute binary alloy: a crystal that grows into a supersaturated melt at a fixed, uniform temperature.
+//
+// The crystal takes up less solute than the melt has, so it rejects solute, which must diffuse away through the melt.
+// Tips do this best, so they run ahead and become arms along the axes x, y, z: 4 arms on a 2D mesh, 6 on a 3D mesh.
+//
+// Grand potential model with an obstacle potential, which keeps phi between 0 and 1. The anti-trapping current and the
+// mobility are those of the thin interface limit: the surface is in local equilibrium, without kinetics, and the
+// growth does not depend on Epsilon if Epsilon is small. Based on
+//   A. Karma, Phys. Rev. Lett. 87 (2001) 115701, https://doi.org/10.1103/PhysRevLett.87.115701
+//   M. Plapp, Phys. Rev. E 84 (2011) 031601, https://doi.org/10.1103/PhysRevE.84.031601
+//   A. Choudhury, B. Nestler, Phys. Rev. E 85 (2012) 021602, https://doi.org/10.1103/PhysRevE.85.021602
+//
+// Units: length d0 (capillary length), time d0^2 / D (D is the diffusion coefficient in the melt).
+
+SOLVER alloy;
+
+# declarations
+
+SCALAR_t  Partition;                // solute in the crystal / solute in the melt, in equilibrium; below 1
+SCALAR_t  Cubic;                    // strength of the anisotropy of the surface, 4-fold about each axis
+SCALAR_t  Epsilon;                  // thickness of the surface, which is 2.47 * Epsilon from phi = 0 to phi = 1
+SCALAR_t  TimeStep;                 // the same as SOLVERLOOP_DT
+SCALAR_t  SmallGradient;            // keeps the normal finite where there is no surface
+
+NDFIELD_t phi;                      // 1 in the crystal, 0 in the melt
+NDFIELD_t U;                        // solute in the melt: 0 in equilibrium with a flat surface, below 0 the crystal grows
+NDFIELD_t rate;                     // rate of phi; declared, so stored: the solute needs it at neighbor points
+NDFIELD_t trapping;                 // anti-trapping current along GRAD(phi); stored for the same reason
+
+# equations
+
+// Composition, in units of the equilibrium composition of the melt, with h = POW(phi, 2) * (3 - 2*phi):
+//   c = (1 + (1 - Partition) * U) * (1 - (1 - Partition) * h)
+// k, l are the axes x, y, z.
+
+SOLVERLOOP
+{
+// unit normal of the surface and the anisotropy function; in the plane at the angle t it is 1 + Cubic * cos(4t)
+slope[k]     = DIFF(phi, k);
+steepness    = SQRT(slope[l] * slope[l] + SmallGradient);
+ncap[k]      = slope[k] / steepness;
+a            = 1 + Cubic * (4 * (POW(ncap[x], 4) + POW(ncap[y], 4) + POW(ncap[z], 4)) - 3);
+
+// the part of the variational derivative that comes from the dependence of a on the normal
+torque       = DIFF(a * DERIVATIVE(a, slope[k]) * slope[l] * slope[l], k);
+
+// phase field without the obstacle; 0.2216811 is 23 pi^2 / 1024, which makes the kinetics of the surface zero
+well         = phi * (1 - phi);
+obstacle     = 8 * (1 - 2*phi) / POW(3.14159265 * Epsilon, 2);
+drive        = 3 * well * U / Epsilon;
+relaxation   = 0.2216811 * Epsilon * POW(a, 2);
+free         = phi + TimeStep * (DIV(POW(a, 2) * GRAD(phi)) + torque - obstacle - drive) / relaxation;
+
+// the obstacle: the next phi is cut off below 0, then above 1; the solute needs the rate that is left
+above        = (free + ABS(free)) / 2;
+next         = (1 + above - ABS(1 - above)) / 2;
+rate         = (next - phi) / TimeStep;
+
+// solute: diffusion in the melt only, anti-trapping current, and what the surface rejects
+h            = POW(phi, 2) * (3 - 2*phi);
+melt         = 1 + (1 - Partition) * U;
+shape        = (3.14159265 / 4) * ABS(well) * SQRT(ABS(well)) * (3 - 2*phi) * (1 + 2*phi);
+trapping     = Epsilon * a * shape * melt * rate / steepness;
+
+DDT(phi)     = rate;
+DDT(U)       = (DIV((1 - h) * GRAD(U)) + DIV(trapping * GRAD(phi)) + 6 * well * melt * rate)
+             / (1 - (1 - Partition) * h);
+}
+
+# values of the constants
+
+ASSIGN Partition     = 0.15;
+ASSIGN Cubic         = 0.02;        // the equations are well-posed only below 1/15
+ASSIGN Epsilon       = 4.0;         // needs about 10 cells from phi = 0 to phi = 1, or the surface sticks to the mesh
+ASSIGN TimeStep      = 0.1;
+ASSIGN SmallGradient = 1e-6;
+
+# mesh
+
+MESH_CELLS      = {1024, 1024, 1};  // an axis with 1 cell is switched off
+MESH_SPACING    = {1, 1, 1};        // or MESH_SIZE
+MESH_BOUNDARIES = {periodic, periodic, periodic};    // periodic, reflection
+
+# kernels
+
+KERNEL_ORDER    = 2;                // order of the finite differences: 2, 4, 6, ...
+KERNEL_OPTIMIZE = auto;             // auto, least_operations, least_memory, least_registers, none
+KERNEL_INTERFACE_SOLVE = phi, 1e-6; // full equations only where phi changes by more than this between neighbor cells
+
+# time loop
+
+SOLVERLOOP_INTEGRATOR = euler;      // only euler: the obstacle cuts off the step of euler
+SOLVERLOOP_DT         = 0.1;        // the same as TimeStep; below 0.22 in 2D and 0.15 in 3D
+SOLVERLOOP_NSTEPS     = 200000;
+SOLVERLOOP_NSAVE      = 20000;      // steps between saving every field with a DDT
+SOLVERLOOP_NCHECK     = 20000;      // steps between printing mean, min and max
+
+# initial condition
+
+INITFIELD phi = sphere(1, 0, 22, 3.14); // inside, outside, radius, width; must be larger than 1 / 0.55, in 3D 2 / 0.55
+INITFIELD U   = noise(-0.55, 0, 1);     // the same value everywhere: minus the supersaturation, which is below 1
+
+// To continue a run instead, from a saved step. Every field with a DDT needs its line, or it starts at zero:
+// INITFIELD phi = SOLVERLOOP_STEP:20000;
+// INITFIELD U = SOLVERLOOP_STEP:20000;
+// or from files, such as
+// INITFIELD phi = ../output/alloy/data/phi_20000.vti;
+
+# device and paths
+
+HPC_DEVICE_TYPE = any;                   // gpu, cpu, any
+DATA_FORMAT = vti : compressed : gzip : 4;        // gzip, lz4, lzma; level 1 to 9; or only vti
+                                         // png: pictures; a run cannot continue from them
+DATA_PATH   = ../output/alloy/data;      // saved fields: phi_20000.vti
+CACHE_PATH  = ../output/alloy/cache;     // kernels, and a program for this solver only that you can edit

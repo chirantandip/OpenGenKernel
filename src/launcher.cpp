@@ -4,6 +4,7 @@
 #include <array>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace ogk {
 
@@ -56,17 +57,18 @@ static size_t largest_divisor(size_t n, size_t limit)
     return 1;
 }
 
-static cl::NDRange group_of(const cl::NDRange& items, size_t limit)
+// `limit` is for all work items of a group, `most` for those along each axis, such as 1024, 1024 and 64.
+static cl::NDRange group_of(const cl::NDRange& items, size_t limit, const std::vector<size_t>& most)
 {
     std::array<size_t, 3> group{1, 1, 1};
     size_t used = 0;
     for (int axis = 0; axis < 3 && used < good_sizes.size(); ++axis) {
         if (items.get()[axis] == 1) continue;
         size_t size = good_sizes[used++];
-        group[axis] = largest_divisor(items.get()[axis], std::min(size, limit));
+        group[axis] = largest_divisor(items.get()[axis], std::min({size, limit, most[axis]}));
         // Such as 43 for the 258 points of a halo: better than small groups or a second launch.
         while (used == 1 && group[axis] < least_size && size < largest_size)
-            group[axis] = largest_divisor(items.get()[axis], std::min(size *= 2, limit));
+            group[axis] = largest_divisor(items.get()[axis], std::min({size *= 2, limit, most[axis]}));
         limit /= group[axis];
     }
     return cl::NDRange(group[0], group[1], group[2]);
@@ -79,7 +81,8 @@ static size_t size_of(const cl::NDRange& range) { return range.get()[0] * range.
 static void enqueue(const cl::CommandQueue& queue, const cl::Kernel& kernel, const cl::NDRange& offset,
                     const cl::NDRange& items, size_t limit)
 {
-    const cl::NDRange group = group_of(items, limit);
+    const cl::Device device = queue.getInfo<CL_QUEUE_DEVICE>();
+    const cl::NDRange group = group_of(items, limit, device.getInfo<CL_DEVICE_MAX_WORK_ITEM_SIZES>());
     std::array<size_t, 3> from, size;
     std::copy_n(offset.get(), 3, from.begin());
     std::copy_n(items.get(), 3, size.begin());

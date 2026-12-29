@@ -56,7 +56,7 @@ CACHE_PATH  = ../output/heat/cache;
 
 `examples/` has larger ones. With several components: `ch.code`, `ac.code`, and
 `chaniso.code` with an anisotropic surface energy. With several fields that act on each other:
-`acaniso.code`, `kobayashi.code`, `flow.code`, `heat.code`, `convection.code`, `turing.code` and
+`acaniso.code`, `kobayashi.code`, `alloy.code`, `flow.code`, `heat.code`, `convection.code`, `turing.code` and
 `twophase.code`.
 
 ## Declarations

@@ -26,6 +26,7 @@ DDT(c[i]) = DIV(Mobility[i,j] * GRAD(mu[j]));
 | `ac.code` | Allen-Cahn, several phases of which one takes over |
 | `acaniso.code` | Allen-Cahn in 3D, precipitates of six phases with different anisotropies that use up a solute |
 | `kobayashi.code` | Kobayashi's model of a dendrite with 4-fold symmetry, in 3D |
+| `alloy.code` | dendrite of a dilute binary alloy at a fixed temperature: grand potential model with an obstacle potential |
 | `flow.code` | Navier-Stokes, vortices that merge and decay |
 | `heat.code` | heat conduction through an alloy that separates |
 | `convection.code` | Rayleigh-Benard convection, heat carried by a flow |
