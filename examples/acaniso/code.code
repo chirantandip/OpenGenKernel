@@ -1,7 +1,15 @@
-// Allen-Cahn with many phases and many anisotropies: precipitates grow in a matrix and use up its solute.
+// Allen-Cahn with many phases and many anisotropies: precipitates grow in a matrix and use up its solutes.
 //
-// Phase 0 is the matrix. Each precipitate phase has its own surface energy anisotropy and crystal orientation. The
-// precipitates grow until the solute is nearly used up; then large ones grow while small ones dissolve.
+// Phase 0 is the matrix. The precipitates grow until the solutes are nearly used up; then large ones grow while small ones
+// dissolve. The constants decide the microstructure:
+//
+//   Solute, Diffusivity    what a phase is made of, and how fast each solute arrives
+//   BulkEnergy             which phases are stable, and which ones dissolve again
+//   Kappa, Excess          the energies of the interfaces, so which phases stick together
+//   TwoFold, Cubic, Hexagonal, Rotation      the shape and the direction of the precipitates
+//
+// The values below are neutral: one solute, and phases that differ only in their anisotropy.
+// Not in the model: elastic misfit, nucleation during the run, and phases with a variable composition.
 // Phase fields with an anisotropic surface energy:
 //   R. Kobayashi, Physica D 63 (1993) 410, https://doi.org/10.1016/0167-2789(93)90120-P
 //   S. Torabi et al., Proc. R. Soc. A 465 (2009) 1337, https://doi.org/10.1098/rspa.2008.0385
@@ -11,15 +19,20 @@ SOLVER allen_cahn_aniso;
 # declarations
 
 SCALAR_t  NumPhases;                        // number of phases, with the matrix
+SCALAR_t  NumSolutes;                       // number of solutes
 SCALAR_t  WellHeight;                       // double-well height
-SCALAR_t  Drive;                            // how strongly the solute drives the growth
+SCALAR_t  Drive;                            // how strongly the solutes drive the growth
 SCALAR_t  Mobility;                         // mobility of the phases
-SCALAR_t  Diffusivity;                      // diffusion coefficient of the solute
 SCALAR_t  SmallGradient;                    // keeps the normal finite where there is no surface
 
 INDEX_t   phase(NumPhases);                 // phase index space
+INDEX_t   solute(NumSolutes);               // solute index space
 
-TENSOR_t  Solute[phase];                    // solute that a phase takes up, more than the matrix
+TENSOR_t  Solute[phase, solute];            // solute that a phase takes up, more than the matrix
+TENSOR_t  Diffusivity[phase, solute];       // diffusion coefficient of each solute in each phase
+TENSOR_t  BulkEnergy[phase];                // energy of a phase, more than the matrix: a less stable phase has a higher one
+TENSOR_t  Excess[phase, phase];             // energy of a mixture of i and j, more than that of the wells;
+                                            //   symmetric, 0 or more
 TENSOR_t  Kappa[phase];                     // gradient-energy coefficient; 0 for the matrix, whose surfaces are
                                             //   those of the precipitates
 TENSOR_t  TwoFold[phase];                   // strengths of the anisotropies of each phase
@@ -29,16 +42,20 @@ TENSOR_t  Rotation[phase, space, space];    // turns the crystal axes X, Y, Z of
 
 NDFIELD_t<SUM_TO_ONE> phi[phase];           // phase fractions, they sum to 1
 NDFIELD_t mu[phase];                        // variational derivatives; declared, so stored: computed once per cell
-NDFIELD_t u;                                // solute in the matrix, 0 in equilibrium with a flat precipitate
+NDFIELD_t u[solute];                        // solutes in the matrix, more than a stable precipitate needs
 
 # equations
 
 // Free energy density this solver is derived from (for reference), with h(phi) = POW(phi, 2) * (3 - 2*phi):
-//   f = WellHeight * POW(phi[i], 2) * POW(1 - phi[i], 2)
-//     + 0.5 * Kappa[i] * POW(a[i], 2) * DOT(GRAD(phi[i]), GRAD(phi[i])) + 0.5 * Drive * POW(u, 2)
-// The total amount of solute, the sum of u + Solute[i] * h(phi[i]) over the mesh, stays the same.
+//   f = WellHeight * POW(phi[i], 2) * POW(1 - phi[i], 2) + Excess[i,j] * POW(phi[i], 2) * POW(phi[j], 2)
+//     + 0.5 * Kappa[i] * POW(a[i], 2) * DOT(GRAD(phi[i]), GRAD(phi[i]))
+//     + BulkEnergy[i] * h(phi[i]) + 0.5 * Drive * u[s] * u[s]
+// The total amount of each solute, the sum of u[s] + Solute[i,s] * h(phi[i]) over the mesh, stays the same.
+// A flat precipitate i is in equilibrium with the matrix if Drive * Solute[i,s] * u[s] is BulkEnergy[i].
+// The surface energy between i and j is SQRT((Kappa[i] + Kappa[j]) * (WellHeight + Excess[i,j])) / 3 without
+// anisotropy, or less if a third phase enters the interface.
 //
-// i, j are phases; k, l are the axes x, y, z.
+// i, j are phases; s is a solute; k, l are the axes x, y, z.
 
 SOLVERLOOP
 {
@@ -59,33 +76,48 @@ a[i]        = 1 + TwoFold[i]   * (2 * POW(X[i], 2) - 1)
 // the part of the variational derivative that comes from the dependence of a on the normal
 torque[i]   = DIFF(Kappa[i] * a[i] * DERIVATIVE(a[i], slope[i,k]) * slope[i,l] * slope[i,l], k);
 
-bulk[i]     = 2 * WellHeight * phi[i] * (1 - phi[i]) * (1 - 2*phi[i]);
+bulk[i]     = 2 * WellHeight * phi[i] * (1 - phi[i]) * (1 - 2*phi[i]) + 4 * Excess[i,j] * phi[i] * POW(phi[j], 2);
 gradient[i] = DIV(Kappa[i] * POW(a[i], 2) * GRAD(phi[i]));
+h[i]        = POW(phi[i], 2) * (3 - 2*phi[i]);        // the part of a cell that belongs to phase i, never below 0
 dh[i]       = 6 * phi[i] * (1 - phi[i]);
+drive[i]    = (Drive * Solute[i,s] * u[s] - BulkEnergy[i]) * dh[i];
 
-mu[i]       = bulk[i] - gradient[i] - torque[i] - Drive * Solute[i] * u * dh[i];
+mu[i]       = bulk[i] - gradient[i] - torque[i] - drive[i];
 
-// the mean is subtracted here, and not only by SUM_TO_ONE, because the solute needs the same rate
+// the mean is subtracted here, and not only by SUM_TO_ONE, because the solutes need the same rate
 rate[i]     = -Mobility * (mu[i] - SUM(j, mu[j]) / NumPhases);
 
 DDT(phi[i]) = rate[i];
-DDT(u)      = Diffusivity * LAPLACIAN(u) - Solute[i] * dh[i] * rate[i];
+DDT(u[s])   = DIV(Diffusivity[i,s] * h[i] * GRAD(u[s])) - Solute[i,s] * dh[i] * rate[i];
 }
 
 # values of the constants
 
 ASSIGN NumPhases     = 7;
+ASSIGN NumSolutes    = 1;
 ASSIGN WellHeight    = 1.0;
-ASSIGN Drive         = 1.0;         // Drive * u must stay below WellHeight / 3, or the matrix is unstable
+ASSIGN Drive         = 1.0;
 ASSIGN Mobility      = 1.0;
-ASSIGN Diffusivity   = 2.0;
 ASSIGN SmallGradient = 1e-6;
 
 // Phase:               0    1     2      3     4      5      6
 //                 matrix  rods  plates  cubic, two signs  hexagonal, two orientations
-// The equations are well-posed only for strengths below 1/3 (two-fold), 1/15 (cubic) and 1/35 (hexagonal).
-ASSIGN Solute        = [0.0, 1.0,  1.0,  1.0,  1.0,  1.0,   1.0];
+// The matrix is stable only if Drive * Solute[i,s] * u[s] - BulkEnergy[i] is below (WellHeight + Excess[0,i]) / 3.
+ASSIGN Solute        = [[0.0], [1.0], [1.0], [1.0], [1.0], [1.0], [1.0]];        // one row per phase, one entry per solute
+ASSIGN Diffusivity   = [[2.0], [2.0], [2.0], [2.0], [2.0], [2.0], [2.0]];
+ASSIGN BulkEnergy    = [0.0, 0.0,  0.0,  0.0,  0.0,  0.0,   0.0];
 ASSIGN Kappa         = [0.0, 3.0,  3.0,  3.0,  3.0,  3.0,   3.0];
+
+// Values below 0 are not possible: phi would leave the range from 0 to 1.
+ASSIGN Excess        = SYMMETRIC([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                                       [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                                            [0.0, 0.0, 0.0, 0.0, 0.0],
+                                                 [0.0, 0.0, 0.0, 0.0],
+                                                      [0.0, 0.0, 0.0],
+                                                           [0.0, 0.0],
+                                                                [0.0]]);
+
+// The equations are well-posed only for strengths below 1/3 (two-fold), 1/15 (cubic) and 1/35 (hexagonal).
 ASSIGN TwoFold       = [0.0, 0.25, -0.25, 0.0, 0.0,  0.0,   0.0];
 ASSIGN Cubic         = [0.0, 0.0,  0.0,  0.05, -0.05, 0.0,  0.0];
 ASSIGN Hexagonal     = [0.0, 0.0,  0.0,  0.0,  0.0,  0.025, 0.025];

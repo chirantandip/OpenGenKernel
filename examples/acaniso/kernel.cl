@@ -2,8 +2,11 @@
 //@ option KERNEL_ORDER 2
 //@ halo 2
 //@ axes xyz
-//@ zero Solute_0 Kappa_0 TwoFold_0 TwoFold_3 TwoFold_4 TwoFold_5 TwoFold_6 Cubic_0 Cubic_1 Cubic_2 Cubic_5 Cubic_6 Hexagonal_0 Hexagonal_1 Hexagonal_2 Hexagonal_3 Hexagonal_4 Rotation_0_0_1 Rotation_0_0_2 Rotation_0_1_0 Rotation_0_1_2 Rotation_0_2_0 Rotation_0_2_1 Rotation_1_2_1 Rotation_2_2_1 Rotation_3_0_1 Rotation_3_0_2 Rotation_3_1_0 Rotation_3_1_2 Rotation_3_2_0 Rotation_3_2_1 Rotation_4_2_0 Rotation_5_0_1 Rotation_5_0_2 Rotation_5_1_0 Rotation_5_1_2 Rotation_5_2_0 Rotation_5_2_1 Rotation_6_0_1 Rotation_6_0_2 Rotation_6_1_0 Rotation_6_1_1 Rotation_6_2_0 Rotation_6_2_2
+//@ zero Solute_0_0 BulkEnergy_0 BulkEnergy_1 BulkEnergy_2 BulkEnergy_3 BulkEnergy_4 BulkEnergy_5 BulkEnergy_6 Excess_0_0 Excess_0_1 Excess_0_2 Excess_0_3 Excess_0_4 Excess_0_5 Excess_0_6 Excess_1_0 Excess_1_1 Excess_1_2 Excess_1_3 Excess_1_4 Excess_1_5 Excess_1_6 Excess_2_0 Excess_2_1 Excess_2_2 Excess_2_3 Excess_2_4 Excess_2_5 Excess_2_6 Excess_3_0 Excess_3_1 Excess_3_2 Excess_3_3 Excess_3_4 Excess_3_5 Excess_3_6 Excess_4_0 Excess_4_1 Excess_4_2 Excess_4_3 Excess_4_4 Excess_4_5 Excess_4_6 Excess_5_0 Excess_5_1 Excess_5_2 Excess_5_3 Excess_5_4 Excess_5_5 Excess_5_6 Excess_6_0 Excess_6_1 Excess_6_2 Excess_6_3 Excess_6_4 Excess_6_5 Excess_6_6 Kappa_0 TwoFold_0 TwoFold_3 TwoFold_4 TwoFold_5 TwoFold_6 Cubic_0 Cubic_1 Cubic_2 Cubic_5 Cubic_6 Hexagonal_0 Hexagonal_1 Hexagonal_2 Hexagonal_3 Hexagonal_4 Rotation_0_0_1 Rotation_0_0_2 Rotation_0_1_0 Rotation_0_1_2 Rotation_0_2_0 Rotation_0_2_1 Rotation_1_2_1 Rotation_2_2_1 Rotation_3_0_1 Rotation_3_0_2 Rotation_3_1_0 Rotation_3_1_2 Rotation_3_2_0 Rotation_3_2_1 Rotation_4_2_0 Rotation_5_0_1 Rotation_5_0_2 Rotation_5_1_0 Rotation_5_1_2 Rotation_5_2_0 Rotation_5_2_1 Rotation_6_0_1 Rotation_6_0_2 Rotation_6_1_0 Rotation_6_1_1 Rotation_6_2_0 Rotation_6_2_2
 //@ pattern Solute 0 1 1 1 1 1 1
+//@ pattern Diffusivity 2 2 2 2 2 2 2
+//@ pattern BulkEnergy 0 0 0 0 0 0 0
+//@ pattern Excess 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 //@ pattern Kappa 0 2 2 2 2 2 2
 //@ pattern TwoFold 0 2 -2 0 0 0 0
 //@ pattern Cubic 0 0 0 2 -2 0 0
@@ -832,7 +835,7 @@ __kernel void allen_cahn_aniso_mu(
     mu[to_mu + 6*COMPONENT] = ans[6];
 }
 
-// auto: 106 operations, 20 loads, 8 stores, at most 27 live values
+// auto: 358 operations, 63 loads, 8 stores, at most 29 live values
 static inline void allen_cahn_aniso_ddt_phi_ddt_u_point(
     real_t* ans_ddt_phi,
     real_t* ans_ddt_u,
@@ -840,6 +843,7 @@ static inline void allen_cahn_aniso_ddt_phi_ddt_u_point(
     const stencil_t phi,
     const stencil_t u)
 {
+    const long3 str_phi = phi.stride;
     const long3 str_u = u.stride;
     const real_t idx2_0 = mu.inv_dxyz.x*mu.inv_dxyz.x;
     const real_t idx2_1 = mu.inv_dxyz.y*mu.inv_dxyz.y;
@@ -851,12 +855,55 @@ static inline void allen_cahn_aniso_ddt_phi_ddt_u_point(
     const real_t mu4_0_0_0 = mu.data[4*COMPONENT];
     const real_t mu5_0_0_0 = mu.data[5*COMPONENT];
     const real_t mu6_0_0_0 = mu.data[6*COMPONENT];
+    const real_t phi0_m1_0_0 = phi.data[-str_phi.x];
+    const real_t phi0_0_m1_0 = phi.data[-str_phi.y];
+    const real_t phi0_0_0_m1 = phi.data[-str_phi.z];
+    const real_t phi0_0_0_0 = phi.data[0];
+    const real_t phi0_0_0_1 = phi.data[str_phi.z];
+    const real_t phi0_0_1_0 = phi.data[str_phi.y];
+    const real_t phi0_1_0_0 = phi.data[str_phi.x];
+    const real_t phi1_m1_0_0 = phi.data[COMPONENT - str_phi.x];
+    const real_t phi1_0_m1_0 = phi.data[COMPONENT - str_phi.y];
+    const real_t phi1_0_0_m1 = phi.data[COMPONENT - str_phi.z];
     const real_t phi1_0_0_0 = phi.data[COMPONENT];
+    const real_t phi1_0_0_1 = phi.data[COMPONENT + str_phi.z];
+    const real_t phi1_0_1_0 = phi.data[COMPONENT + str_phi.y];
+    const real_t phi1_1_0_0 = phi.data[COMPONENT + str_phi.x];
+    const real_t phi2_m1_0_0 = phi.data[2*COMPONENT - str_phi.x];
+    const real_t phi2_0_m1_0 = phi.data[2*COMPONENT - str_phi.y];
+    const real_t phi2_0_0_m1 = phi.data[2*COMPONENT - str_phi.z];
     const real_t phi2_0_0_0 = phi.data[2*COMPONENT];
+    const real_t phi2_0_0_1 = phi.data[2*COMPONENT + str_phi.z];
+    const real_t phi2_0_1_0 = phi.data[2*COMPONENT + str_phi.y];
+    const real_t phi2_1_0_0 = phi.data[2*COMPONENT + str_phi.x];
+    const real_t phi3_m1_0_0 = phi.data[3*COMPONENT - str_phi.x];
+    const real_t phi3_0_m1_0 = phi.data[3*COMPONENT - str_phi.y];
+    const real_t phi3_0_0_m1 = phi.data[3*COMPONENT - str_phi.z];
     const real_t phi3_0_0_0 = phi.data[3*COMPONENT];
+    const real_t phi3_0_0_1 = phi.data[3*COMPONENT + str_phi.z];
+    const real_t phi3_0_1_0 = phi.data[3*COMPONENT + str_phi.y];
+    const real_t phi3_1_0_0 = phi.data[3*COMPONENT + str_phi.x];
+    const real_t phi4_m1_0_0 = phi.data[4*COMPONENT - str_phi.x];
+    const real_t phi4_0_m1_0 = phi.data[4*COMPONENT - str_phi.y];
+    const real_t phi4_0_0_m1 = phi.data[4*COMPONENT - str_phi.z];
     const real_t phi4_0_0_0 = phi.data[4*COMPONENT];
+    const real_t phi4_0_0_1 = phi.data[4*COMPONENT + str_phi.z];
+    const real_t phi4_0_1_0 = phi.data[4*COMPONENT + str_phi.y];
+    const real_t phi4_1_0_0 = phi.data[4*COMPONENT + str_phi.x];
+    const real_t phi5_m1_0_0 = phi.data[5*COMPONENT - str_phi.x];
+    const real_t phi5_0_m1_0 = phi.data[5*COMPONENT - str_phi.y];
+    const real_t phi5_0_0_m1 = phi.data[5*COMPONENT - str_phi.z];
     const real_t phi5_0_0_0 = phi.data[5*COMPONENT];
+    const real_t phi5_0_0_1 = phi.data[5*COMPONENT + str_phi.z];
+    const real_t phi5_0_1_0 = phi.data[5*COMPONENT + str_phi.y];
+    const real_t phi5_1_0_0 = phi.data[5*COMPONENT + str_phi.x];
+    const real_t phi6_m1_0_0 = phi.data[6*COMPONENT - str_phi.x];
+    const real_t phi6_0_m1_0 = phi.data[6*COMPONENT - str_phi.y];
+    const real_t phi6_0_0_m1 = phi.data[6*COMPONENT - str_phi.z];
     const real_t phi6_0_0_0 = phi.data[6*COMPONENT];
+    const real_t phi6_0_0_1 = phi.data[6*COMPONENT + str_phi.z];
+    const real_t phi6_0_1_0 = phi.data[6*COMPONENT + str_phi.y];
+    const real_t phi6_1_0_0 = phi.data[6*COMPONENT + str_phi.x];
     const real_t u0_m1_0_0 = u.data[-str_u.x];
     const real_t u0_0_m1_0 = u.data[-str_u.y];
     const real_t u0_0_0_m1 = u.data[-str_u.z];
@@ -877,8 +924,14 @@ static inline void allen_cahn_aniso_ddt_phi_ddt_u_point(
     const real_t xi_11 = -(xi_0 + xi_2 + xi_3 + xi_5 + xi_6 + xi_8 + xi_9);
     const real_t xi_13 = (1.0/49.0)*Mobility;
     const real_t xi_26 = phi1_0_0_0*(phi1_0_0_0 - 1)*xi_3 + phi2_0_0_0*(phi2_0_0_0 - 1)*xi_5 + phi3_0_0_0*(phi3_0_0_0 - 1)*xi_6 + phi4_0_0_0*(phi4_0_0_0 - 1)*xi_8 + phi5_0_0_0*(phi5_0_0_0 - 1)*xi_9 + phi6_0_0_0*xi_0*(phi6_0_0_0 - 1);
-    const real_t xi_27 = -2*u0_0_0_0;
-    const real_t xi_31 = idx2_0*(u0_1_0_0 + u0_m1_0_0 + xi_27) + idx2_1*(u0_0_1_0 + u0_0_m1_0 + xi_27) + idx2_2*(u0_0_0_m1 + u0_0_0_1 + xi_27);
+    const real_t xi_34 = (phi0_0_0_0*phi0_0_0_0)*(2*phi0_0_0_0 - 3) + (phi1_0_0_0*phi1_0_0_0)*(2*phi1_0_0_0 - 3) + (phi2_0_0_0*phi2_0_0_0)*(2*phi2_0_0_0 - 3) + (phi3_0_0_0*phi3_0_0_0)*(2*phi3_0_0_0 - 3) + (phi4_0_0_0*phi4_0_0_0)*(2*phi4_0_0_0 - 3) + (phi5_0_0_0*phi5_0_0_0)*(2*phi5_0_0_0 - 3) + (phi6_0_0_0*phi6_0_0_0)*(2*phi6_0_0_0 - 3);
+    const real_t xi_42 = (phi0_1_0_0*phi0_1_0_0)*(2*phi0_1_0_0 - 3) + (phi1_1_0_0*phi1_1_0_0)*(2*phi1_1_0_0 - 3) + (phi2_1_0_0*phi2_1_0_0)*(2*phi2_1_0_0 - 3) + (phi3_1_0_0*phi3_1_0_0)*(2*phi3_1_0_0 - 3) + (phi4_1_0_0*phi4_1_0_0)*(2*phi4_1_0_0 - 3) + (phi5_1_0_0*phi5_1_0_0)*(2*phi5_1_0_0 - 3) + (phi6_1_0_0*phi6_1_0_0)*(2*phi6_1_0_0 - 3) + xi_34;
+    const real_t xi_50 = (phi0_m1_0_0*phi0_m1_0_0)*(2*phi0_m1_0_0 - 3) + (phi1_m1_0_0*phi1_m1_0_0)*(2*phi1_m1_0_0 - 3) + (phi2_m1_0_0*phi2_m1_0_0)*(2*phi2_m1_0_0 - 3) + (phi3_m1_0_0*phi3_m1_0_0)*(2*phi3_m1_0_0 - 3) + (phi4_m1_0_0*phi4_m1_0_0)*(2*phi4_m1_0_0 - 3) + (phi5_m1_0_0*phi5_m1_0_0)*(2*phi5_m1_0_0 - 3) + (phi6_m1_0_0*phi6_m1_0_0)*(2*phi6_m1_0_0 - 3) + xi_34;
+    const real_t xi_61 = (phi0_0_1_0*phi0_0_1_0)*(2*phi0_0_1_0 - 3) + (phi1_0_1_0*phi1_0_1_0)*(2*phi1_0_1_0 - 3) + (phi2_0_1_0*phi2_0_1_0)*(2*phi2_0_1_0 - 3) + (phi3_0_1_0*phi3_0_1_0)*(2*phi3_0_1_0 - 3) + (phi4_0_1_0*phi4_0_1_0)*(2*phi4_0_1_0 - 3) + (phi5_0_1_0*phi5_0_1_0)*(2*phi5_0_1_0 - 3) + (phi6_0_1_0*phi6_0_1_0)*(2*phi6_0_1_0 - 3) + xi_34;
+    const real_t xi_69 = (phi0_0_m1_0*phi0_0_m1_0)*(2*phi0_0_m1_0 - 3) + (phi1_0_m1_0*phi1_0_m1_0)*(2*phi1_0_m1_0 - 3) + (phi2_0_m1_0*phi2_0_m1_0)*(2*phi2_0_m1_0 - 3) + (phi3_0_m1_0*phi3_0_m1_0)*(2*phi3_0_m1_0 - 3) + (phi4_0_m1_0*phi4_0_m1_0)*(2*phi4_0_m1_0 - 3) + (phi5_0_m1_0*phi5_0_m1_0)*(2*phi5_0_m1_0 - 3) + (phi6_0_m1_0*phi6_0_m1_0)*(2*phi6_0_m1_0 - 3) + xi_34;
+    const real_t xi_80 = (phi0_0_0_1*phi0_0_0_1)*(2*phi0_0_0_1 - 3) + (phi1_0_0_1*phi1_0_0_1)*(2*phi1_0_0_1 - 3) + (phi2_0_0_1*phi2_0_0_1)*(2*phi2_0_0_1 - 3) + (phi3_0_0_1*phi3_0_0_1)*(2*phi3_0_0_1 - 3) + (phi4_0_0_1*phi4_0_0_1)*(2*phi4_0_0_1 - 3) + (phi5_0_0_1*phi5_0_0_1)*(2*phi5_0_0_1 - 3) + (phi6_0_0_1*phi6_0_0_1)*(2*phi6_0_0_1 - 3) + xi_34;
+    const real_t xi_88 = (phi0_0_0_m1*phi0_0_0_m1)*(2*phi0_0_0_m1 - 3) + (phi1_0_0_m1*phi1_0_0_m1)*(2*phi1_0_0_m1 - 3) + (phi2_0_0_m1*phi2_0_0_m1)*(2*phi2_0_0_m1 - 3) + (phi3_0_0_m1*phi3_0_0_m1)*(2*phi3_0_0_m1 - 3) + (phi4_0_0_m1*phi4_0_0_m1)*(2*phi4_0_0_m1 - 3) + (phi5_0_0_m1*phi5_0_0_m1)*(2*phi5_0_0_m1 - 3) + (phi6_0_0_m1*phi6_0_0_m1)*(2*phi6_0_0_m1 - 3) + xi_34;
+    const real_t xi_92 = idx2_0*(xi_42*(u0_0_0_0 - u0_1_0_0) + xi_50*(u0_0_0_0 - u0_m1_0_0)) + idx2_1*(xi_61*(u0_0_0_0 - u0_0_1_0) + xi_69*(u0_0_0_0 - u0_0_m1_0)) + idx2_2*(xi_80*(u0_0_0_0 - u0_0_0_1) - xi_88*(u0_0_0_m1 - u0_0_0_0));
     ans_ddt_phi[0] = (xi_11 + 7*xi_2)*xi_13;
     ans_ddt_phi[1] = xi_13*(xi_11 + 7*xi_3);
     ans_ddt_phi[2] = xi_13*(xi_11 + 7*xi_5);
@@ -886,7 +939,7 @@ static inline void allen_cahn_aniso_ddt_phi_ddt_u_point(
     ans_ddt_phi[4] = xi_13*(xi_11 + 7*xi_8);
     ans_ddt_phi[5] = xi_13*(xi_11 + 7*xi_9);
     ans_ddt_phi[6] = xi_13*(7*xi_0 + xi_11);
-    ans_ddt_u[0] = (1.0/7.0)*(7*Diffusivity*xi_31 + 6*Mobility*xi_26);
+    ans_ddt_u[0] = (1.0/14.0)*(7*Diffusivity_0_0*xi_92 + 12*Mobility*xi_26);
 }
 
 __kernel void allen_cahn_aniso_ddt_phi_ddt_u(

@@ -21,6 +21,9 @@ Milliseconds per time step in float on an NVIDIA RTX 4070 Ti SUPER. The 2D examp
 | `acaniso`, 3D | euler | 1.52 | 1.47 | 0.77 |
 | `kobayashi`, 3D | euler | 0.97 | 0.96 | 0.32 |
 
+`chaniso` and `acaniso` got more terms later, such as a pair energy and reactions. They now need 0.102 and 0.77
+milliseconds. All other numbers for these two on this page are from the earlier versions.
+
 - **Work-groups.** Before, the driver chose their size, and on 2D meshes it chose badly. This
   is most of the gain in 2D. The third column has the old kernels with a group size set by hand,
   64 x 1 in 2D and 32 x 4 in 3D.

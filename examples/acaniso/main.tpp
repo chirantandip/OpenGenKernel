@@ -6,12 +6,15 @@ inline constants_t read_constants(const settings_t& assigned)
 {
     constants_t constants;
     read_size(assigned, "NumPhases", constants.NumPhases, 7);        // the kernels are made for this size
+    read_size(assigned, "NumSolutes", constants.NumSolutes, 1);        // the kernels are made for this size
     read_constant(assigned, "WellHeight", constants.WellHeight);
     read_constant(assigned, "Drive", constants.Drive);
     read_constant(assigned, "Mobility", constants.Mobility);
-    read_constant(assigned, "Diffusivity", constants.Diffusivity);
     read_constant(assigned, "SmallGradient", constants.SmallGradient);
     read_constant(assigned, "Solute", constants.Solute);
+    read_constant(assigned, "Diffusivity", constants.Diffusivity);
+    read_constant(assigned, "BulkEnergy", constants.BulkEnergy);
+    read_constant(assigned, "Excess", constants.Excess);
     read_constant(assigned, "Kappa", constants.Kappa);
     read_constant(assigned, "TwoFold", constants.TwoFold);
     read_constant(assigned, "Cubic", constants.Cubic);
@@ -24,12 +27,15 @@ inline values_t values_of(const constants_t& constants)
 {
     return {
         {"NumPhases", to_tensor(constants.NumPhases)},
+        {"NumSolutes", to_tensor(constants.NumSolutes)},
         {"WellHeight", to_tensor(constants.WellHeight)},
         {"Drive", to_tensor(constants.Drive)},
         {"Mobility", to_tensor(constants.Mobility)},
-        {"Diffusivity", to_tensor(constants.Diffusivity)},
         {"SmallGradient", to_tensor(constants.SmallGradient)},
         {"Solute", to_tensor(constants.Solute)},
+        {"Diffusivity", to_tensor(constants.Diffusivity)},
+        {"BulkEnergy", to_tensor(constants.BulkEnergy)},
+        {"Excess", to_tensor(constants.Excess)},
         {"Kappa", to_tensor(constants.Kappa)},
         {"TwoFold", to_tensor(constants.TwoFold)},
         {"Cubic", to_tensor(constants.Cubic)},

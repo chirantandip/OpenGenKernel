@@ -21,12 +21,14 @@ struct constants_t
     int    NumComps;
     real_t WellHeight;
     real_t SmallGradient;
+    real_t Excess[4][4];
     real_t Kappa[4][4];
     real_t TwoFold[4][4];
     real_t Cubic[4][4];
     real_t Hexagonal[4][4];
     real_t Rotation[4][4][3][3];
     real_t Mobility[4][4];
+    real_t Reaction[4][4];
 };
 
 constants_t read_constants(const settings_t& assigned);        // from the ASSIGN statements

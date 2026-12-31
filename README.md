@@ -22,9 +22,9 @@ DDT(c[i]) = DIV(Mobility[i,j] * GRAD(mu[j]));
 | File | Content |
 |---|---|
 | `ch.code` | Cahn-Hilliard, a mixture of several components that separates |
-| `chaniso.code` | the same with a different surface energy anisotropy for each interface |
+| `chaniso.code` | the same with a different surface energy and anisotropy for each interface, and with reactions between the components |
 | `ac.code` | Allen-Cahn, several phases of which one takes over |
-| `acaniso.code` | Allen-Cahn in 3D, precipitates of six phases with different anisotropies that use up a solute |
+| `acaniso.code` | Allen-Cahn in 3D, precipitates of six phases with different anisotropies that use up the solutes |
 | `kobayashi.code` | Kobayashi's model of a dendrite with 4-fold symmetry, in 3D |
 | `alloy.code` | dendrite of a dilute binary alloy at a fixed temperature: grand potential model with an obstacle potential |
 | `flow.code` | Navier-Stokes, vortices that merge and decay |

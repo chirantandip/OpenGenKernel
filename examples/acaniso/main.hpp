@@ -19,12 +19,15 @@ inline const std::filesystem::path cache_path = "examples/acaniso";
 struct constants_t
 {
     int    NumPhases;
+    int    NumSolutes;
     real_t WellHeight;
     real_t Drive;
     real_t Mobility;
-    real_t Diffusivity;
     real_t SmallGradient;
-    real_t Solute[7];
+    real_t Solute[7][1];
+    real_t Diffusivity[7][1];
+    real_t BulkEnergy[7];
+    real_t Excess[7][7];
     real_t Kappa[7];
     real_t TwoFold[7];
     real_t Cubic[7];

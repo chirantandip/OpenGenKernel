@@ -1,5 +1,14 @@
-// Multicomponent Cahn-Hilliard with a different surface energy anisotropy and orientation for each interface.
-// The equations are for 3D. On a 2D mesh they describe a cut through the same crystals.
+// Multicomponent Cahn-Hilliard with a different surface energy, anisotropy and orientation for each interface, and with
+// reactions between the components. The constants and the means of the components decide the morphology:
+//
+//   means of c             a network, or particles in a matrix
+//   Kappa, Excess          the energies of the interfaces, so which components touch, stick together or cover each other
+//   TwoFold, Cubic, Hexagonal, Rotation      the shape and the direction of the particles
+//   Reaction               a pattern with a size of its own, that no longer coarsens, or a pattern that moves
+//
+// The values below are neutral. The equations are for 3D. On a 2D mesh they describe a cut through the same crystals.
+//   F. Boyer, C. Lapuerta, ESAIM: M2AN 40 (2006) 653, https://doi.org/10.1051/m2an:2006028
+//   S. C. Glotzer et al., Phys. Rev. Lett. 74 (1995) 2034, https://doi.org/10.1103/PhysRevLett.74.2034
 
 SOLVER cahn_hilliard_aniso;
 
@@ -11,12 +20,14 @@ SCALAR_t  SmallGradient;            // keeps the normal finite where there is no
 
 INDEX_t   comp(NumComps);           // component index space
 
+TENSOR_t  Excess[comp, comp];       // energy of a mixture of i and j, more than that of the wells (symmetric, diagonal 0)
 TENSOR_t  Kappa[comp, comp];        // gradient-energy coefficient of the interface i-j (symmetric, diagonal 0)
 TENSOR_t  TwoFold[comp, comp];      // strengths of the anisotropies of the interface i-j (symmetric);
 TENSOR_t  Cubic[comp, comp];        //   an interface with only zeros is isotropic
 TENSOR_t  Hexagonal[comp, comp];
 TENSOR_t  Rotation[comp, comp, space, space];    // turns the crystal axes X, Y, Z of the interface i-j (symmetric in i, j)
 TENSOR_t  Mobility[comp, comp];     // mobility
+TENSOR_t  Reaction[comp, comp];     // rate at which j changes into i; the diagonal makes the sum of each column 0
 
 NDFIELD_t<SUM_TO_ONE> c[comp];      // concentrations, they sum to 1
 NDFIELD_t mu[comp];                 // chemical potentials; declared, so stored: computed once per cell
@@ -24,10 +35,20 @@ NDFIELD_t mu[comp];                 // chemical potentials; declared, so stored:
 # equations
 
 // Free energy density this solver is derived from (for reference):
-//   f = WellHeight * POW(c[i], 2) * POW(1 - c[i], 2)
+//   f = WellHeight * POW(c[i], 2) * POW(1 - c[i], 2) + Excess[i,j] * POW(c[i], 2) * POW(c[j], 2)
 //     - 0.25 * Kappa[i,j] * POW(a[i,j], 2) * DOT(GRAD(c[i]), GRAD(c[j]))
-// The surface energy of the interface i-j is proportional to a[i,j], a function of its normal.
-// Without anisotropy this is the energy of ch.code; Kappa[i,j] here is Kappa[i,i] + Kappa[j,j] - 2*Kappa[i,j] there.
+// The surface energy of the interface i-j is a[i,j] * SQRT(Kappa[i,j] * (WellHeight + Excess[i,j])) / 3, as long as no
+// other component enters it; a[i,j] is a function of its normal. A component 2 covers 1 completely in the matrix 0 if the
+// interface 0-1 has more energy than 0-2 and 1-2 together. In practice this needs both Kappa[0,1] > Kappa[0,2] + Kappa[1,2]
+// and Excess[0,1] > 0. Excess cannot be below 0.
+// The equations are well-posed only if SQRT(Kappa) of an interface is smaller than the sum of those of two others that
+// connect the same components.
+// Without anisotropy and Excess this is the energy of ch.code; Kappa[i,j] here is
+// Kappa[i,i] + Kappa[j,j] - 2*Kappa[i,j] there.
+//
+// Reaction is not in this energy. For two components, its term is -(sum of the two rates) * (c - mean): a repulsion over
+// long distances, which stops the coarsening. For more components, there is in general no energy that only falls, and a
+// cycle such as 0 to 1 to 2 to 0 can move the pattern. The means stay the same if Reaction[i,j] * mean[j] is 0.
 //
 // i, j are components; k, l are the axes x, y, z.
 
@@ -56,12 +77,12 @@ a[i,j]           = 1 + TwoFold[i,j]   * (2 * POW(X[i,j], 2) - 1)
 // the part of the variational derivative that comes from the dependence of a on the normal
 torque[i]        = DIFF(Kappa[i,j] * a[i,j] * DERIVATIVE(a[i,j], jump[i,j,k]) * DOT(GRAD(c[i]), GRAD(c[j])), k);
 
-bulk[i]          = 2 * WellHeight * c[i] * (1 - c[i]) * (1 - 2*c[i]);
+bulk[i]          = 2 * WellHeight * c[i] * (1 - c[i]) * (1 - 2*c[i]) + 4 * Excess[i,j] * c[i] * POW(c[j], 2);
 gradient[i]      = 0.5 * DIV(Kappa[i,j] * POW(a[i,j], 2) * GRAD(c[j]));
 
 mu[i]            = bulk[i] + gradient[i] + torque[i];
 
-DDT(c[i])        = DIV(Mobility[i,j] * GRAD(mu[j]));
+DDT(c[i])        = DIV(Mobility[i,j] * GRAD(mu[j])) + Reaction[i,j] * c[j];
 }
 
 # values of the constants
@@ -77,6 +98,10 @@ ASSIGN SmallGradient = 1e-6;
 ASSIGN Kappa         = SYMMETRIC([[0.0, 4.0, 4.0, 4.0],
                                        [0.0, 4.0, 4.0],
                                             [0.0, 4.0],
+                                                 [0.0]]);
+ASSIGN Excess        = SYMMETRIC([[0.0, 0.0, 0.0, 0.0],
+                                       [0.0, 0.0, 0.0],
+                                            [0.0, 0.0],
                                                  [0.0]]);
 
 // 0-1 is two-fold, 0-2 cubic, 0-3 hexagonal, all others are isotropic.
@@ -100,6 +125,10 @@ ASSIGN Rotation      = SYMMETRIC([[IDENTITY(3), IDENTITY(3), ROTATION_MATRIX(0, 
                                                             [IDENTITY(3),               IDENTITY(3)],
                                                                                        [IDENTITY(3)]]);
 ASSIGN Mobility      = IDENTITY(NumComps);
+ASSIGN Reaction      = [[0.0, 0.0, 0.0, 0.0],
+                        [0.0, 0.0, 0.0, 0.0],
+                        [0.0, 0.0, 0.0, 0.0],
+                        [0.0, 0.0, 0.0, 0.0]];
 
 # mesh
 
