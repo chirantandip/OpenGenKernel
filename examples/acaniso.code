@@ -27,7 +27,7 @@ TENSOR_t  Cubic[phase];
 TENSOR_t  Hexagonal[phase];
 TENSOR_t  Rotation[phase, space, space];    // turns the crystal axes X, Y, Z of each phase
 
-NDFIELD_t phi[phase](SUM_TO_ONE);           // phase fractions, they sum to 1
+NDFIELD_t<SUM_TO_ONE> phi[phase];           // phase fractions, they sum to 1
 NDFIELD_t mu[phase];                        // variational derivatives; declared, so stored: computed once per cell
 NDFIELD_t u;                                // solute in the matrix, 0 in equilibrium with a flat precipitate
 

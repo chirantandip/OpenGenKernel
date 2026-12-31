@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .storage import KINDS
+
 
 class ParseError(Exception):
     def __init__(self, message, line=None):
@@ -60,6 +62,7 @@ class Equation:
     rhs: object
     ddt: bool                     # DDT(x[i]) = ...
     line: int
+    kind: str = None              # DDT<i32>(x[i]) = ...: what its kernel computes in; None: real_t
 
 
 @dataclass
@@ -69,7 +72,7 @@ class Program:
     index_spaces: dict = field(default_factory=lambda: {SPACE: len(AXES)})  # name -> size (name or int)
     tensors: dict = field(default_factory=dict)       # name -> tuple of index spaces
     fields: dict = field(default_factory=dict)        # name -> tuple of index spaces
-    properties: dict = field(default_factory=dict)    # field -> set of properties
+    properties: dict = field(default_factory=dict)    # field -> set of properties, such as {SUM_TO_ONE, i32}
     equations: list = field(default_factory=list)
 
     @property
@@ -87,7 +90,7 @@ TOKEN = re.compile(r"""
     (?P<ws>\s+) | (?P<comment>(?://|\#)[^\n]*)
   | (?P<num>\d+\.\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?|\d+(?:[eE][-+]?\d+)?)
   | (?P<name>[A-Za-z_]\w*)
-  | (?P<op>[-+*/^=(),;\[\]{}])      # ^ only for its error message
+  | (?P<op>[-+*/^=(),;\[\]{}<>])    # ^ only for its error message
 """, re.X)
 
 Token = namedtuple("Token", "kind value line")        # kind: name, num, op or eof
@@ -182,9 +185,12 @@ class Parser:
                 name = self.new_name()
                 p.tensors[name] = self.listed("[", self.name, "]")
             case "NDFIELD_t":
+                properties = set(self.listed("<", self.name, ">")) if self.ahead.value == "<" else set()
                 name = self.new_name()
                 p.fields[name] = self.listed("[", self.name, "]") if self.ahead.value == "[" else ()
-                p.properties[name] = set(self.listed("(", self.name, ")")) if self.ahead.value == "(" else set()
+                p.properties[name] = properties
+                if self.ahead.value == "(":
+                    raise ParseError(f"properties come before the name: NDFIELD_t<SUM_TO_ONE> {name}", line)
             case "SOLVERLOOP":
                 self.expect("{")
                 while not self.accept("}"):
@@ -200,7 +206,13 @@ class Parser:
 
     def equation(self):
         line, ddt = self.ahead.line, bool(self.accept("DDT"))
+        kind = None
         if ddt:
+            if self.accept("<"):
+                kind = self.name()
+                if kind not in KINDS:
+                    raise ParseError(f"DDT<{kind}>: there are {', '.join(KINDS)}", line)
+                self.expect(">")
             self.expect("(")
         target = self.free_name()
         letters = self.subscripts()
@@ -213,7 +225,7 @@ class Parser:
             raise ParseError("left-hand side indices must be letters", line)
         if len(set(letters)) != len(letters):
             raise ParseError("repeated index on the left-hand side", line)
-        return Equation(target, letters, rhs, ddt, line)
+        return Equation(target, letters, rhs, ddt, line, kind)
 
     # -- a list as the whole right-hand side: [a, b, c] or [[a, b, c], [...], [...]]
     def entries(self, line, letters):
@@ -325,8 +337,13 @@ def check(p):
         for unknown in set(spaces) - set(p.index_spaces):
             raise ParseError(f"{name}: unknown index space {unknown}")
     for name, properties in p.properties.items():
-        for unknown in properties - {"SUM_TO_ONE"}:
+        for unknown in sorted(properties - {"SUM_TO_ONE", *KINDS}):
             raise ParseError(f"{name}: unknown property {unknown}")
+        kinds = [k for k in KINDS if k in properties]
+        if len(kinds) > 1:
+            raise ParseError(f"{name} can be stored as {' or '.join(kinds)}, not both")
+        if kinds and KINDS[kinds[0]].is_unsigned and SPACE in p.fields[name]:
+            raise ParseError(f"{name} is a spatial vector, which has negative values, so it cannot be {kinds[0]}")
     for (name, _), times in Counter((e.target, e.ddt) for e in p.equations).items():
         if times > 1:
             raise ParseError(f"{name} is defined twice")

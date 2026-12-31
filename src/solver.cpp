@@ -29,9 +29,11 @@ ndfield_t& solver_t::input(const std::string& name) const
     throw std::invalid_argument("the equations have no field " + name);
 }
 
-ndfield_t solver_t::make_field(const std::string& name, int components, bool sum_to_one, const flips_t& flips)
+ndfield_t solver_t::make_field(const std::string& name, int components, bool sum_to_one, const flips_t& flips,
+                               storage_t storage)
 {
-    return ndfield_t(name, layout_t{mesh.points, components, halo_, backend_.order}, sum_to_one, flips, backend_);
+    return ndfield_t(name, layout_t{mesh.points, components, halo_, backend_.order, storage}, sum_to_one, flips,
+                     backend_);
 }
 
 // The arguments of a kernel are the spacing, the time step if it makes one, the outputs and the inputs.

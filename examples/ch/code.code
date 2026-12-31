@@ -12,7 +12,7 @@ INDEX_t   comp(NumComps);           // component index space
 TENSOR_t  Kappa[comp, comp];        // gradient-energy coefficients (symmetric)
 TENSOR_t  Mobility[comp, comp];     // mobility
 
-NDFIELD_t c[comp](SUM_TO_ONE);      // concentrations, they sum to 1
+NDFIELD_t<SUM_TO_ONE> c[comp];      // concentrations, they sum to 1
 NDFIELD_t mu[comp];                 // chemical potentials; declared, so stored: computed once per cell
 
 # equations

@@ -31,8 +31,8 @@ values_t    values_of(const constants_t& constants);           // the same value
 class alloy_t : public solver_t
 {
 public:
-    ndfield_t phi;             // [1], evolves
-    ndfield_t U;               // [1], evolves
+    ndfield_t phi;             // [1], evolves, as i32
+    ndfield_t U;               // [1], evolves, as i32
     ndfield_t rate;            // [1], stored
     ndfield_t trapping;        // [1], stored
     ndfield_t ddt_phi;         // [1], rate of phi

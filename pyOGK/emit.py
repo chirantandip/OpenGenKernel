@@ -11,6 +11,9 @@ A kernel that computes only rates has a third one, which makes a step of explici
     __kernel void name_step(inv_dxyz, dt, out, in...)
                                       out = value + dt * rate
 
+A field with another storage has its C type in place of real_t, such as int_stencil_t, and the functions in storage.py.
+A kernel of DDT<i32> also has names of other types, and the functions in arithmetic.py.
+
 Reads are named after the neighbour: c3_1_0_0 = c.data[str_c.x + 3*COMPONENT] is component 3
 at the x+1 neighbour. Component l of the result is ans[l], or ans_c[l] if there are several.
 """
@@ -24,16 +27,20 @@ from sympy.printing.precedence import PRECEDENCE
 from .differences import IDX, IDX2
 from .optimize import NONE
 from .parse import AXES, ParseError
+from .storage import KINDS, storage_of
 
 # The names in the prelude and in the kernels below. A constant is a macro, so it would replace them.
 OWN_NAMES = {"x", "y", "z", "w", "xyz", "data", "stride", "inv_dxyz", "real_t", "real3", "long3", "long4", "stencil_t",
-             "this_point", "offset_of", "stencil_at", "COMPONENT", "at_interface"}
+             "this_point", "offset_of", "stencil_at", "COMPONENT", "at_interface", "convert_real", "float_of",
+             *(f"{kind.stored}_stencil{end}" for kind in KINDS.values() for end in ("_t", "_at")),
+             *(f"{name}_{kind}" for kind in KINDS for name in ("value", "change", "units", "plus", "ONE", "times",
+                                                               "exponent", "mantissa", "scaled", "result"))}
 
 
 class OpenCLPrinter(C99CodePrinter):
     def __init__(self, inlined=None):
         """inlined: symbol -> the text to print in its place"""
-        super().__init__({"math_macros": {}})
+        super().__init__({"math_macros": {}, "allow_unknown_functions": True})        # storage.py, arithmetic.py
         self.inlined = inlined or {}
 
     def _print(self, expr, **kwargs):
@@ -77,6 +84,16 @@ def code(expr, inlined=None):
     return " ".join(OpenCLPrinter(inlined).doprint(expr).split())
 
 
+def c_type(spec, field):
+    storage = storage_of(spec.properties.get(field, ()))
+    return storage.stored if storage else "real_t"
+
+
+def stencil(spec, field):
+    stored = c_type(spec, field)
+    return "stencil" if stored == "real_t" else f"{stored}_stencil"
+
+
 def position(access):
     """Where the value is in the data of its stencil_t: str_c.x + 3*COMPONENT"""
     strides = [sp.Symbol(f"str_{access.field.name}.{axis}") for axis in AXES]
@@ -106,7 +123,7 @@ def printed(body):
         if name in once and len(text) <= LONGEST:
             inlined[name] = f"({text})"
         else:
-            definitions.append((name.name, text))
+            definitions.append((body.types.get(name, "real_t"), name.name, text))
     return definitions, [(a, code(e, inlined)) for a, e in body.results]
 
 
@@ -122,9 +139,8 @@ def declarations(body, definitions):
             if symbol in used:
                 yield "real_t", symbol.name, "*".join([f"{body.spec.reads[0]}.inv_dxyz.{axis}"] * power)
     for a in reads:
-        yield "real_t", code(a), f"{a.field.name}.data[{code(position(a))}]"
-    for name, text in definitions:
-        yield "real_t", name, text
+        yield c_type(body.spec, a.field.name), code(a), f"{a.field.name}.data[{code(position(a))}]"
+    yield from definitions
 
 
 def require_distinct(names, constants):
@@ -136,36 +152,55 @@ def require_distinct(names, constants):
         raise ParseError(f"the kernels use the name {clash[0]} themselves; rename that constant")
 
 
+def advanced(values, rates, properties):
+    """The components of a field after a step."""
+    changes, storage = [f"dt_*{rate}" for rate in rates], storage_of(properties)
+    if not storage:
+        return [f"{value} + {change}" for value, change in zip(values, changes)]
+    units = [f"units_{storage.name}({change})" for change in changes]
+    if storage.is_integer and "SUM_TO_ONE" in properties:        # the last one takes what rounding would add to the sum
+        units[-1] = f"-({' + '.join(units[:-1]) or 0})"
+    return [f"plus_{storage.name}({value}, {change})" for value, change in zip(values, units)]
+
+
 def entry(spec, answers, step):
     """The kernel, or the one that makes a step."""
+    def value_of(f):
+        return f.removeprefix("ddt_")
+
     args = (["const real3 inv_dxyz_"] + ["const real_t dt_"] * step
-            + [a for f in spec.written for a in (f"__global real_t* restrict {f}", f"const long4 {f}_frame_")]
-            + [a for f in spec.reads for a in (f"__global const real_t* restrict {f}", f"const long4 {f}_frame_")])
-    calls = [*answers.values()] + [f"stencil_at({f}, {f}_frame_, this_point(), inv_dxyz_)" for f in spec.reads]
+            + [a for f in spec.written for a in (f"__global {c_type(spec, value_of(f) if step else f)}* restrict {f}",
+                                                 f"const long4 {f}_frame_")]
+            + [a for f in spec.reads for a in (f"__global const {c_type(spec, f)}* restrict {f}",
+                                               f"const long4 {f}_frame_")])
+    calls = [*answers.values(),
+             *(f"{stencil(spec, f)}_at({f}, {f}_frame_, this_point(), inv_dxyz_)" for f in spec.reads)]
     body = [f"real_t {ans}[{max(components) + 1}];" for ans, components in zip(answers.values(), spec.results.values())]
     body.append(f"{spec.name}_point(\n        " + ",\n        ".join(calls) + ");")
     for f, components in spec.results.items():
         body.append(f"const long to_{f} = offset_of({f}_frame_, this_point());")
+        results = [f"{answers[f]}[{l}]" for l in components]
         if step:
-            value = f.removeprefix("ddt_")
+            value = value_of(f)
             body.append(f"const long at_{value} = offset_of({value}_frame_, this_point());")
-        for l in components:
-            rate, there = f"{answers[f]}[{l}]", f"{l}*COMPONENT"
-            body.append(f"{f}[to_{f} + {there}] = "
-                        + (f"{value}[at_{value} + {there}] + dt_*{rate};" if step else f"{rate};"))
+            results = advanced([f"{value}[at_{value} + {l}*COMPONENT]" for l in components], results,
+                               spec.properties[value])
+        body += [f"{f}[to_{f} + {l}*COMPONENT] = {result};" for l, result in zip(components, results)]
     return [f"__kernel void {spec.name}{'_step' * step}(", "    " + ",\n    ".join(args) + ")", "{",
             *("    " + line for line in body), "}", ""]
 
 
-def at_interface(components, axes, tolerance):
+def at_interface(spec, field, components, axes, tolerance):
     """OpenCL source of the test that KERNEL_INTERFACE_SOLVE puts at the start of a kernel."""
-    changes = [f"(value_[{sign}f_.stride.{axis}] - value_[0])" for axis in axes for sign in ("", "-")]
+    storage = storage_of(spec.properties[field])
+    change = f"change_{storage.name}({{}}, value_[0])" if storage else "({} - value_[0])"
+    changes = [change.format(f"value_[{sign}f_.stride.{axis}]") for axis in axes for sign in ("", "-")]
     return "\n".join([
         "// whether the field changes between this point and its nearest neighbors; the spacing does not count",
-        "static inline bool at_interface(const stencil_t f_)", "{",
+        f"static inline bool at_interface(const {stencil(spec, field)}_t f_)", "{",
         "    real_t sum_ = 0;",
         f"    for (int l_ = 0; l_ < {components}; ++l_) {{",
-        "        __global const real_t* value_ = f_.data + l_*COMPONENT;",
+        f"        __global const {c_type(spec, field)}* value_ = f_.data + l_*COMPONENT;",
         "        sum_ += " + "\n              + ".join(f"{c}*{c}" for c in changes) + ";",
         "    }",
         f"    return sum_ > (real_t)({tolerance!r})*(real_t)({tolerance!r});", "}", ""])
@@ -192,10 +227,12 @@ def kernel(body, constants, repeated, interface=None, bulk=None):
     if bulk:
         lines = [f"if (!at_interface({interface})) {{        // {bulk.operations} operations, {len(bulk.loads)} loads",
                  *("    " + line for line in statements(bulk, answers, constants)), "    return;", "}", *lines]
-    point_args = [f"real_t* {ans}" for ans in answers.values()] + [f"const stencil_t {f}" for f in spec.reads]
+    point_args = [*(f"real_t* {ans}" for ans in answers.values()),
+                  *(f"const {stencil(spec, f)}_t {f}" for f in spec.reads)]
     return "\n".join([
         f"// {body.strategy}: {body.operations} operations, {len(body.loads)} loads, {len(body.results)} stores, "
-        f"at most {body.live_values} live values",
+        f"at most {body.live_values} live values"
+        + (f"; {body.terms} terms in {spec.arithmetic}" if spec.arithmetic else ""),
         *(f"// {name} ({cost} operations) is computed at {points} points. A declared field that contains it is computed once."
           for name, cost, points in repeated),
         f"static inline void {spec.name}_point(", "    " + ",\n    ".join(point_args) + ")", "{",

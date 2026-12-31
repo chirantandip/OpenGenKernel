@@ -47,6 +47,8 @@ class KernelSpec:
     reads: list                   # fields read, and the value of each rate that is written
     assignments: object           # ps.AssignmentCollection
     is_rate: bool                 # whether it writes rates, not stored fields
+    properties: dict              # field -> its properties, for all declared fields
+    arithmetic: str = None        # the kind of DDT<kind>; None: real_t
 
     @property
     def radius(self):
@@ -312,7 +314,8 @@ class Lowering:
             rates = [r - symbol for r in own]
         field = self.ps_fields[written]
         assignments = ps.AssignmentCollection([ps.Assignment(field(i), r) for i, r in enumerate(rates)], mean)
-        return KernelSpec(f"{self.p.solver}_{name}", e.target, [written], self._reads(e), assignments, e.ddt)
+        return KernelSpec(f"{self.p.solver}_{name}", e.target, [written], self._reads(e), assignments, e.ddt,
+                          self.p.properties, e.kind)
 
     def repeated(self, spec, least=20):
         """(name, operations, points) of the most expensive inlined name that the kernel computes at several points."""

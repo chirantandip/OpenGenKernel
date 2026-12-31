@@ -6,7 +6,7 @@
 //   //@ axes xy                          axes with derivatives; without this line: xyz
 //   //@ zero NAME...                     entries of constants that the kernels leave out
 //   //@ pattern NAME NUMBER...           equal entries of a constant with indices (pattern_of in constants.hpp)
-//   //@ field NAME COMPONENTS [SUM_TO_ONE]
+//   //@ field NAME COMPONENTS [SUM_TO_ONE] [i32 or ui32]
 //   //@ reflect FIELD AXES...            for each component, the axes along which a reflection
 //                                        changes its sign, or -; without this line: none
 // what the fields are, as in solver.hpp,
@@ -34,7 +34,8 @@ struct field_info_t
 {
     std::string name;
     int         components;
-    bool        sum_to_one;
+    bool        sum_to_one = false;
+    storage_t   storage    = storage_t::real;
 };
 
 struct evolution_t

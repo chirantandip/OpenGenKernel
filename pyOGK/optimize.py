@@ -14,19 +14,23 @@ loaded once, or split one by its components, so that it needs fewer registers. T
 counted in the kernels.
 """
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 
 import pystencils as ps
 import sympy as sp
+from sympy.core.function import AppliedUndef
 
+from .arithmetic import split as split_parts
 from .parse import ParseError
+from .storage import decoded
 
 # Rules of thumb from measurements on an NVIDIA GPU (doc/benchmark.md); other devices differ.
 MOST_FUSED = 150         # auto fuses kernels up to this number of live values
 MOST_SPLIT = 80          # least_registers splits a kernel that has more
 DIVISION = 4             # cost of a division or a root, in operations
 FUNCTION = 16            # cost of exp, sin, ...
+DECODING = 2             # cost of a function that sympy does not know: those in storage.py and arithmetic.py
 
 NONE, AUTO = "none", "auto"
 LEAST_OPERATIONS, LEAST_MEMORY, LEAST_REGISTERS = "least_operations", "least_memory", "least_registers"
@@ -48,6 +52,8 @@ def operations(e):
     """Operations of one expression whose names are already computed."""
     if is_leaf(e):
         return 0
+    if isinstance(e, AppliedUndef):
+        return DECODING + sum(operations(a) for a in e.args)
     inner = sum(operations(a) for a in e.args)
     if e.is_Add or e.is_Mul:
         return inner + len(e.args) - 1 - (1 if e.is_Mul and e.args[0] == -1 else 0)
@@ -70,6 +76,8 @@ class Body:
     strategy: str
     definitions: list         # (symbol, expression), in order
     results: list             # (access that is written, expression)
+    types: dict = field(default_factory=dict)        # name -> C type, if it is not real_t
+    terms: int = 0            # computed in the kind of DDT<kind>
 
     @cached_property
     def loads(self):
@@ -304,9 +312,14 @@ def plain(spec):
 
 
 def body(spec, strategy):
-    if strategy == NONE:
-        return plain(spec)
-    return min((rewritten(spec, strategy, collect) for collect in (False, True)), key=lambda b: b.operations)
+    """The Body keeps the spec as it was: only the expressions deal with the number kinds."""
+    assignments, parts = split_parts(spec) if spec.arithmetic else (spec.assignments, None)
+    exact = replace(spec, assignments=decoded(assignments, spec.properties))
+    best = plain(exact) if strategy == NONE else min((rewritten(exact, strategy, collect) for collect in (False, True)),
+                                                     key=lambda b: b.operations)
+    if parts:
+        best = replace(best, definitions=parts.definitions + best.definitions, types=parts.types, terms=parts.terms)
+    return replace(best, spec=spec)
 
 
 # ---- cells away from an interface
@@ -319,12 +332,11 @@ def in_bulk(whole, field):
     """The Body for the cells where the field is constant around the cell: its neighbor values become the one of the cell."""
     spec = whole.spec
     center = {a: a.get_shifted(*(-o for o in a.offsets)) for a in spec.accesses if a.field.name == field}
-    main, inner = ([ps.Assignment(a.lhs, a.rhs.xreplace(center)) for a in some]
-                   for some in (spec.assignments.main_assignments, spec.assignments.subexpressions))
-    if any(a.rhs.has(sp.nan, sp.zoo, sp.oo, -sp.oo) for a in main + inner):
+    assignments = spec.assignments.new_with_substitutions(center, substitute_on_lhs=False)
+    if any(a.rhs.has(sp.nan, sp.zoo, sp.oo, -sp.oo) for a in assignments.all_assignments):
         raise ParseError(f"KERNEL_INTERFACE_SOLVE: {spec.name} divides by 0 where {field} is constant. "
                          "Add a small number to that denominator")
-    return body(replace(spec, assignments=ps.AssignmentCollection(main, inner)), whole.strategy)
+    return body(replace(spec, assignments=assignments), whole.strategy)
 
 
 # ---- fusing and splitting
@@ -361,9 +373,11 @@ def split(spec, strategy):
 
 
 def can_join(group, spec):
-    """Whether spec reads what the group reads, but not what it writes. Only rates have a version that makes a step."""
+    """Whether spec reads what the group reads, but not what it writes. Only rates have a version that makes a step.
+    One kernel has one number kind."""
     written, read = {w for s in group for w in s.written}, {r for s in group for r in s.reads}
-    return group[0].is_rate == spec.is_rate and bool(read & set(spec.reads)) and not written & set(spec.reads)
+    alike = group[0].is_rate == spec.is_rate and group[0].arithmetic == spec.arithmetic
+    return alike and bool(read & set(spec.reads)) and not written & set(spec.reads)
 
 
 def optimized(specs, strategy_of):

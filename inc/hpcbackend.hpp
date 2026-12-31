@@ -10,7 +10,7 @@
 
 namespace ogk {
 
-extern const std::string field_kernels_source;        // axpy, copy, negate and fill, for ndfield.hpp
+extern const std::string field_kernels_source;        // axpy, sum, copy, negate and fill, for ndfield.hpp
 
 // Its parts can be exchanged one by one, and one part can wrap another. All are made for the same device.
 template<is_memory Memory, is_compiler Compiler, is_launcher<Memory, Compiler> Launcher>

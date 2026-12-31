@@ -28,8 +28,8 @@ inline alloy_t::alloy_t(const constants_t& constants, const mesh_t& mesh, backen
                         const boundaries_t& boundaries)
 :   solver_t(load_kernels(cache_path, values_of(constants), mesh, backend), halo_of(cache_path), mesh, backend,
              boundaries),
-    phi(make_field("phi", 1)),
-    U(make_field("U", 1)),
+    phi(make_field("phi", 1, false, {}, storage_t::i32)),
+    U(make_field("U", 1, false, {}, storage_t::i32)),
     rate(make_field("rate", 1)),
     trapping(make_field("trapping", 1)),
     ddt_phi(make_field("ddt_phi", 1)),

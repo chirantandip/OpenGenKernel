@@ -71,7 +71,9 @@ CACHE_PATH  = ../output/heat/cache;
 | `NDFIELD_t T;` | a field with one value per grid point |
 | `NDFIELD_t c[comp];` | a field with one value per grid point and index |
 | `NDFIELD_t v[space];` | a stored spatial vector |
-| `NDFIELD_t c[comp](SUM_TO_ONE);` | the same, for components that sum to 1 |
+| `NDFIELD_t<SUM_TO_ONE> c[comp];` | the same, for components that sum to 1 |
+| `NDFIELD_t<i32> T;` | a field that is stored in this number kind, see below |
+| `NDFIELD_t<i32, SUM_TO_ONE> c[comp];` | both |
 
 A name can be declared only once. A few names for constants are not possible,
 because the kernels use them: `w`, `data`, `stride`, `ans` and some longer ones. The generator then asks for another name.
@@ -79,6 +81,69 @@ because the kernels use them: `w`, `data`, `stride`, `ans` and some longer ones.
 `SUM_TO_ONE` is for fields with one index and a `DDT` equation. The mean of all
 rates at a point is subtracted from each of them, so the sum stays as it is at
 the start. Noise in the initial condition keeps the sum too.
+
+### Number kinds
+
+There are nine number kinds: signed integers, unsigned integers and floating-point numbers of 16, 32 and 64 bits.
+A field can be **stored** in one of them, and the kernel of a `DDT` equation can **compute** in one of them:
+
+```
+NDFIELD_t<i32, SUM_TO_ONE> phi[phase];       // how the field is stored
+DDT<i64>(phi[a]) = -Mobility[a,b] * mu[b];   // how its kernel computes; mu is not declared here
+```
+
+Without a kind, both are the type of the program, `float` or `double`. [benchmark.md](benchmark.md) has the errors
+and the run times of all of them.
+
+| Kind | Range of a stored field | Distance between two values |
+|---|---|---|
+| `i16`, `i32`, `i64` | -2 to 2 | 6.1e-5, 9.3e-10, 2.2e-19 |
+| `ui16`, `ui32`, `ui64` | 0 to 2 | 3.1e-5, 4.7e-10, 1.1e-19 |
+| `f16`, `f32`, `f64`, just below 1 | | 4.9e-4, 6.0e-8, 1.1e-16 |
+
+An integer needs no bits for an exponent. So for values around 1, it has more digits than a floating-point number of
+the same size.
+
+#### Stored in a kind: `NDFIELD_t<i32>`
+
+If a step changes a field by less than the distance between two values, the change is lost. This sets the error of
+most long runs. The kernels still compute in `float` or `double`. Differences between neighbours are subtracted as
+integers, so they are exact, and only the change in a step is rounded.
+
+- **You keep an integer field in its range.** Scale it if necessary. An initial value out of the range is an error. In
+  a run, the field stops at the ends of the range, and the next check stops the run. The end 0 of the `ui` kinds does
+  not stop it: such a field is cut off there.
+- A kind is for fields with a `DDT` equation, and for those without any equation. Fields that an equation computes, and
+  all rates, are always `float` or `double`, because their range is not known.
+- The value of an integer field at neighbour points must differ by less than 2 (`i` kinds) or 1 (`ui` kinds).
+- With `SUM_TO_ONE`, the sum of the integers stays exactly the same.
+- A spatial vector cannot be stored in a `ui` kind, because it has negative values.
+- `i32` is worth it if a step changes the field very little: small time steps, wide diffusion fields, slow interfaces,
+  and `rk2` or `rk4` in `float`. Values much smaller than 1, such as a concentration of 1e-6, have fewer digits than in
+  `float`: scale them up.
+- The 16-bit kinds are for comparisons and for fast changes. A slow interface stops in them.
+- A rate that is not a number changes nothing in an integer field, so a check does not see it.
+- A `.vti` file holds the 53 bits of a `double`. So a continued run with `i64` or `ui64` can differ in the last bits.
+
+#### Computed in a kind: `DDT<i32>`
+
+The sums and products of fields in the equation are computed in the kind. All else is computed in `float` or `double`:
+`SQRT`, `ABS`, `EXP` and other functions, a division by a field, with all that is in them, and the final rate. A comment
+in `kernel.cl` gives the number of terms that are computed in the kind.
+
+- **A product of field values must stay in the range of the kind.** It does for fields between 0 and 1. The constants,
+  the grid spacing and the sums need no care: the generator scales them, so that no sum can overflow.
+- An integer kind reads only fields that are stored as integers. It needs at least one of them. Other fields, such as a
+  declared `mu`, are used as `float` or `double`. Without its declaration, `mu` is a part of the `DDT` kernel and is
+  computed in the kind too, but a long expression loses digits there.
+- A `ui` kind cannot read a field that is stored in an `i` kind, because that can be negative.
+- A `ui` kind has no exact differences between neighbours. So it loses digits at a high `KERNEL_ORDER`, such as 6.
+- The constants and the rate are `float` or `double`. Use the `double` program with `i64`, `ui64` and `f64`.
+- `f16` needs a device that can compute in half precision. As storage, it works on every device.
+- `KERNEL_OPTIMIZE` fuses only kernels of the same kind.
+
+This is for comparisons of the kinds. For a good result at a good speed, store the field as `i32` and write `DDT`
+without a kind: `i32` arithmetic is slower than `float` on a GPU, and not more exact.
 
 ## Values of the constants
 
@@ -114,7 +179,7 @@ ASSIGN Rotation = SYMMETRIC([[IDENTITY(3), ROTATION_MATRIX(0, 0, 45)],
 `SOLVERLOOP { ... }` has two kinds of equations:
 
 - `DDT(c[i]) = ...;` is the time derivative of a declared field. The time
-  integrator advances the field with it.
+  integrator advances the field with it. `DDT<i32>(c[i])` computes it in a number kind.
 - `mu[i] = ...;` gives a name to an expression. What happens with it depends on
   whether the name is declared:
 
@@ -147,7 +212,7 @@ arguments in parentheses, such as `POW(a, 2)`. This is the whole grammar:
 
 ```
 equation   = target "=" (expression | list) ";"
-target     = name  |  name[letters]  |  DDT(name)  |  DDT(name[letters])
+target     = name  |  name[letters]  |  DDT(name)  |  DDT(name[letters])  |  DDT<kind>(...)
 expression = ["-"] term  { ("+" | "-") term }
 term       = factor { "*" factor } [ "/" factor ]
 factor     = number  |  name  |  name[indices]  |  OPERATOR(arguments)  |  "(" expression ")"
@@ -472,8 +537,9 @@ device and the equations, so measure them.
 | `CACHE_PATH = ../output/ch/cache;` | folder for the kernels and the program to edit |
 
 Only what a run needs to continue is saved: the fields with a `DDT` equation, and the
-declared fields without an equation. Paths are relative to where the program starts,
-and cannot contain `;`, `#` or `//`.
+declared fields without an equation. Fields stored as integers or as `f64` are saved as `Float64`,
+and `f16` and `f32` as `Float32`. This is exact, except for `i64` and `ui64`, which have more digits.
+Paths are relative to where the program starts, and cannot contain `;`, `#` or `//`.
 
 A `.png` picture has one panel per component, side by side, and then one of
 c0 + 2 c1 + 3 c2 + ..., which shows all components at once. A 3D mesh is shown

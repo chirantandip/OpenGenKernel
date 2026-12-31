@@ -18,14 +18,18 @@ namespace ogk {
 
 // ---- what a memory must offer
 //
-// buffer_t is a block of real_t for the device, freed with the last copy of the object.
+// buffer_t is a block of memory for the device, freed with the last copy of the object. Vectors of any type of number
+// can be copied from and to it.
 
 template<class Memory>
-concept is_memory = requires(Memory memory, typename Memory::buffer_t buffer, std::vector<real_t> values, size_t count)
+concept is_memory = requires(Memory memory, typename Memory::buffer_t buffer, std::vector<real_t> values,
+                             std::vector<int> integers, size_t bytes)
 {
-    { memory.allocate(count) } -> std::same_as<typename Memory::buffer_t>;
+    { memory.allocate(bytes) } -> std::same_as<typename Memory::buffer_t>;
     memory.upload(std::as_const(values), buffer);
     memory.download(std::as_const(buffer), values);
+    memory.upload(std::as_const(integers), buffer);
+    memory.download(std::as_const(buffer), integers);
 };
 
 // ---- OpenCL device, shared by its memory, compiler and launcher
@@ -62,9 +66,19 @@ public:
 
     explicit opencl_memory_t(const opencl_device_t& on) : on_(on) {}
 
-    buffer_t allocate(size_t count);
-    void     upload(const std::vector<real_t>& from, buffer_t& to);
-    void     download(const buffer_t& from, std::vector<real_t>& to);
+    buffer_t allocate(size_t bytes);
+
+    template<class Number>
+    void upload(const std::vector<Number>& from, buffer_t& to)
+    {
+        on_.queue.enqueueWriteBuffer(to, CL_TRUE, 0, from.size() * sizeof(Number), from.data());
+    }
+
+    template<class Number>
+    void download(const buffer_t& from, std::vector<Number>& to)
+    {
+        on_.queue.enqueueReadBuffer(from, CL_TRUE, 0, to.size() * sizeof(Number), to.data());
+    }
 
 private:
     opencl_device_t on_;

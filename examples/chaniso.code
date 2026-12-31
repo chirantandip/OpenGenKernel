@@ -18,7 +18,7 @@ TENSOR_t  Hexagonal[comp, comp];
 TENSOR_t  Rotation[comp, comp, space, space];    // turns the crystal axes X, Y, Z of the interface i-j (symmetric in i, j)
 TENSOR_t  Mobility[comp, comp];     // mobility
 
-NDFIELD_t c[comp](SUM_TO_ONE);      // concentrations, they sum to 1
+NDFIELD_t<SUM_TO_ONE> c[comp];      // concentrations, they sum to 1
 NDFIELD_t mu[comp];                 // chemical potentials; declared, so stored: computed once per cell
 
 # equations

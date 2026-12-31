@@ -89,6 +89,117 @@ The rates of the old and the new kernels were compared for all examples in doubl
 difference was 4e-14 of the largest rate. Times are medians of 5 runs of 30 steps; the first
 two columns and the last one are from different sessions.
 
+# Fields stored as integers
+
+`NDFIELD_t<i32>` and `NDFIELD_t<ui32>` against `float`, on the same GPU. The kernels compute in `float` in all rows
+but the last. Each number is the largest difference to a run in double, from the same initial values:
+
+| Stored as | `ac`, 4000 steps | `ch` with rk2, 256 x 256, 20000 steps | `alloy`, 512 x 512, 40000 steps: `phi` | `U` | circle, dt = 2^-13 |
+|---|---|---|---|---|---|
+| `float` | 1.1e-6 | 1.5e-2 | 1.7e-3 | 2.0e-4 | 2.0e-3 |
+| `i32` | 1.2e-8 | 7.0e-5 | 1.1e-5 | 2.0e-6 | 1.2e-5 |
+| `ui32` | 5.6e-9 | | | | 6.8e-6 |
+| `i32`, computed in `double` | 9.3e-9 | 5.4e-5 | 1.2e-5 | 2.0e-6 | 1.2e-5 |
+
+- **Computing in `double` does not help.** The storage sets the error, because it rounds in every step.
+- **The circle** is one phase in another, which shrinks from a radius of 100.07 to 98.85 cells in 10^6 small steps
+  (`DDT(phi) = LAPLACIAN(phi) - 0.25 * phi * (1 - phi) * (1 - 2*phi)`). At the end, the radius is wrong by 1.9e-2 cells
+  in `float` and by 1.7e-4 with `i32`. With the usual large step (dt = 0.1875), it is wrong by less than 1e-6 in
+  both: there, `float` is enough.
+- In `ac`, the largest difference in a single step is 64 units of 2^-30 in `float`, and 1.5 with `i32`.
+
+Milliseconds per time step with 1024 x 1024 cells:
+
+| Stored / computed | `ac`, euler | `alloy`, euler | `ch`, rk2 | `ch`, rk4 |
+|---|---|---|---|---|
+| `float` / `float` | 0.0224 | 0.071 | 0.404 | 0.897 |
+| `i32` / `float` | 0.0252 | 0.082 | 0.429 | 0.942 |
+| `double` / `double` | 0.181 | 0.470 | 1.42 | 2.98 |
+
+So `i32` costs 5 to 16 % here. The times are medians of the intervals between the checks of one run. They varied by less
+than 2 %.
+
+## All number kinds
+
+The nine kinds of `NDFIELD_t<...>` (rows) and `DDT<...>` (columns), in the `double` program. Each number is the
+largest difference to `f64` / `f64`. A `ui` kind cannot read a field of an `i` kind, and an integer kind reads only
+fields that are stored as integers. This is `ac` after 4000 steps:
+
+| Stored \ computed | `i16` | `ui16` | `i32` | `ui32` | `i64` | `ui64` | `f16` | `f32` | `f64` |
+|---|---|---|---|---|---|---|---|---|---|
+| `i16` | 1.0e-3 |  | 6.1e-4 |  | 6.1e-4 |  | 1.1e-3 | 6.1e-4 | 6.1e-4 |
+| `ui16` | 1.1e-3 | 9.8e-4 | 3.1e-4 | 3.1e-4 | 3.1e-4 | 3.1e-4 | 1.0e-3 | 3.1e-4 | 3.1e-4 |
+| `i32` | 1.0e-3 |  | 1.6e-8 |  | 9.3e-9 |  | 9.7e-4 | 1.3e-8 | 9.3e-9 |
+| `ui32` | 1.0e-3 | 9.9e-4 | 1.6e-8 | 1.5e-8 | 4.7e-9 | 4.7e-9 | 9.7e-4 | 6.5e-9 | 4.7e-9 |
+| `i64` | 1.0e-3 |  | 1.6e-8 |  | 2.4e-15 |  | 9.7e-4 | 2.4e-15 | 2.4e-15 |
+| `ui64` | 1.0e-3 | 9.9e-4 | 1.6e-8 | 1.5e-8 | 2.4e-15 | 2.4e-15 | 9.7e-4 | 2.4e-15 | 2.4e-15 |
+| `f16` |  |  |  |  |  |  | 7.8e-3 | 7.8e-3 | 7.8e-3 |
+| `f32` |  |  |  |  |  |  | 9.8e-4 | 1.1e-6 | 1.0e-6 |
+| `f64` |  |  |  |  |  |  | 9.7e-4 | 1.7e-13 | 0 |
+
+The circle from above, after 20000 large steps (dt = 0.1875):
+
+| Stored \ computed | `i16` | `ui16` | `i32` | `ui32` | `i64` | `ui64` | `f16` | `f32` | `f64` |
+|---|---|---|---|---|---|---|---|---|---|
+| `i16` | 9.7e-1 |  | 4.4e-3 |  | 4.2e-3 |  | 3.7e-1 | 4.2e-3 | 4.2e-3 |
+| `ui16` | 9.7e-1 | 8.9e-1 | 8.8e-4 | 8.8e-4 | 8.8e-4 | 8.8e-4 | 4.1e-1 | 8.8e-4 | 8.8e-4 |
+| `i32` | 9.7e-1 |  | 1.2e-7 |  | 5.6e-9 |  | 4.1e-1 | 2.5e-8 | 5.6e-9 |
+| `ui32` | 9.7e-1 | 8.9e-1 | 8.6e-8 | 9.3e-8 | 2.8e-9 | 2.8e-9 | 4.1e-1 | 3.0e-8 | 2.8e-9 |
+| `i64` | 9.7e-1 |  | 1.5e-7 |  | 8.9e-16 |  | 4.1e-1 | 2.9e-8 | 8.9e-16 |
+| `ui64` | 9.7e-1 | 8.9e-1 | 1.5e-7 | 9.3e-8 | 8.9e-16 | 8.9e-16 | 4.1e-1 | 3.0e-8 | 8.9e-16 |
+| `f16` |  |  |  |  |  |  | 4.4e-1 | 2.3e-1 | 2.3e-1 |
+| `f32` |  |  |  |  |  |  | 4.1e-1 | 2.8e-7 | 6.7e-7 |
+| `f64` |  |  |  |  |  |  | 4.1e-1 | 3.1e-8 | 0 |
+
+And after 100000 small steps (dt = 2^-10), in which the field changes by 0.12 at most:
+
+| Stored \ computed | `i16` | `ui16` | `i32` | `ui32` | `i64` | `ui64` | `f16` | `f32` | `f64` |
+|---|---|---|---|---|---|---|---|---|---|
+| `i16` | 1.2e-1 |  | 1.2e-1 |  | 1.2e-1 |  | 1.2e-1 | 1.2e-1 | 1.2e-1 |
+| `ui16` | 1.2e-1 | 1.2e-1 | 1.2e-1 | 1.2e-1 | 1.2e-1 | 1.2e-1 | 1.2e-1 | 1.2e-1 | 1.2e-1 |
+| `i32` | 6.1e-2 |  | 1.4e-6 |  | 1.4e-6 |  | 1.5e-2 | 1.4e-6 | 1.4e-6 |
+| `ui32` | 6.1e-2 | 5.7e-2 | 7.3e-7 | 7.1e-7 | 7.0e-7 | 7.0e-7 | 1.5e-2 | 7.0e-7 | 7.0e-7 |
+| `i64` | 6.1e-2 |  | 5.0e-8 |  | 1.7e-13 |  | 1.5e-2 | 2.0e-8 | 1.7e-13 |
+| `ui64` | 6.1e-2 | 5.7e-2 | 5.0e-8 | 4.6e-8 | 1.7e-13 | 1.7e-13 | 1.5e-2 | 2.0e-8 | 1.7e-13 |
+| `f16` |  |  |  |  |  |  | 1.2e-1 | 1.2e-1 | 1.2e-1 |
+| `f32` |  |  |  |  |  |  | 1.5e-2 | 3.0e-4 | 3.0e-4 |
+| `f64` |  |  |  |  |  |  | 1.5e-2 | 2.0e-8 | 0 |
+
+- **The less exact of the two sets the error**, storage or arithmetic. In small steps it is the storage: a circle that is
+  stored in 16 bits does not move at all, in any arithmetic. `f32` has an error of 3e-4 there, `i32` of 1.4e-6.
+- **16-bit arithmetic is not enough**: the radius of the circle is wrong by 3 to 16 cells after the large steps. 16-bit
+  integers with `i32` or `f32` arithmetic give 0.01 to 0.05 cells there.
+- **`i32` arithmetic is not better than `f32` arithmetic** on the same `i32` field. It has fewer digits for small rates.
+- `ui32` storage has half the error of `i32`, because it has one more bit. `i64` and `ui64` are as good as `f64`.
+
+Other equations, 400 steps, each field stored and computed in the kind. "None" is the `float` program without
+a kind, and "`i32` / none" stores the fields as `i32` only. The difference is to `double`:
+
+| Field | none | `i32` / none | `i16` | `i32` | `i64` | `f16` | `f32` | `f64` |
+|---|---|---|---|---|---|---|---|---|
+| `alloy`: `phi` | 2.0e-7 | 1.5e-7 | out of range | 4.6e-6 | 5e-16 | 0.34 | 7.8e-7 | 1.6e-15 |
+| `alloy`: `U` | 7.5e-7 | 3.0e-7 | out of range | 4.4e-5 | 8e-15 | 0.075 | 1.9e-6 | 2.4e-15 |
+| `ch` | 1.3e-6 | 1.3e-8 | 6.2e-3 | 1.3e-8 | 7e-16 | 6.4e-3 | 1.3e-6 | 5e-16 |
+| `ch`, without the declaration of `mu` | 1.2e-6 | 1.6e-8 | 3.2e-2 | 9.6e-6 | 9e-16 | 6.1e-3 | 1.3e-6 | 4e-16 |
+
+- In `alloy`, and in `ch` without a declared `mu`, `i32` arithmetic is **worse than `float`**: large terms almost cancel, and
+  the scale must fit the largest sum. In `ch` with a declared `mu`, no term is left for `i32`.
+- In a longer run at 1024 x 1024, `alloy` in `f16` gets values that are not finite.
+
+Milliseconds per time step with 1024 x 1024 cells, stored and computed in the kind, and the ratio to `float`. The 64-bit kinds
+run in the `double` program:
+
+| | none, `float` | none, `double` | `i32` / none | `i16` | `ui16` | `i32` | `ui32` | `i64` | `ui64` | `f16` | `f32` | `f64` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `ac` | 0.0224 | 0.180 | 0.0252 | 0.0561 | 0.0699 | 0.0543 | 0.0545 | 0.211 | 0.210 | 0.0291 | 0.0272 | 0.361 |
+| ratio | 1 | 8.0 | 1.13 | 2.50 | 3.12 | 2.42 | 2.43 | 9.4 | 9.4 | 1.30 | 1.21 | 16.1 |
+| `alloy` | 0.0710 | 0.468 | 0.0823 | | | 0.101 | | 0.632 | | | 0.0761 | 0.602 |
+| ratio | 1 | 6.6 | 1.16 | | | 1.42 | | 8.9 | | | 1.07 | 8.5 |
+
+`i32` storage with `float` arithmetic is thus the best choice of these for the error at a given time. `f64` as a kind is slower
+than the `double` program without one, which gives the same result up to rounding. The 16-bit kinds are not faster here than
+`float`, although the fields need half the memory.
+
 # Integrators
 
 `examples/ch.code` (Cahn-Hilliard, 4 components) on a grid of 256 x 256 cells,

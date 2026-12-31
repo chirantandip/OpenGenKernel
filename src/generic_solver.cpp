@@ -34,7 +34,9 @@ static field_info_t read_field(std::istream& words)
 {
     field_info_t field;
     words >> field.name >> field.components;
-    field.sum_to_one = (read_name(words) == "SUM_TO_ONE");
+    for (const std::string& property : read_names(words))
+        if (property == "SUM_TO_ONE") field.sum_to_one = true;
+        else field.storage = choose(storages, property);
     return field;
 }
 
@@ -86,10 +88,10 @@ generic_solver_t::generic_solver_t(const program_t& program, kernels_t kernels, 
                                    const boundaries_t& boundaries)
 :   solver_t(std::move(kernels), program.halo, mesh, backend, boundaries), steps_(program.steps)
 {
-    for (const auto& [name, components, sum_to_one] : program.fields) {
+    for (const auto& [name, components, sum_to_one, storage] : program.fields) {
         const auto flips = program.flips.find(name);
         fields_.emplace(name, make_field(name, components, sum_to_one,
-                                         flips == program.flips.end() ? flips_t{} : flips->second));
+                                         flips == program.flips.end() ? flips_t{} : flips->second, storage));
     }
     for (const auto& [value, rate] : program.evolved) evolves(fields_.at(value), fields_.at(rate));
     for (const std::string& name : program.stored) stores(fields_.at(name));

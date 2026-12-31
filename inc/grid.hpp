@@ -7,6 +7,7 @@
 #include <type_traits>
 
 #include "code.hpp"
+#include "storage.hpp"
 
 namespace ogk {
 
@@ -14,6 +15,8 @@ namespace ogk {
 //
 // real_t is the one floating-point type of the project: host code, device memory
 // and kernels all use it. It is float, or double with the CMake preset double.
+// Only fields in host memory are always double, which also holds every 32-bit
+// integer. On the device, a field can be stored in other types (storage.hpp).
 // Programs get the same REAL as the library when they link with its CMake target.
 
 #ifndef REAL
@@ -106,10 +109,11 @@ struct frame_t
 
 struct layout_t
 {
-    index3_t points;
-    int      components;
-    long     halo;
-    order_t  order = order_t::together;
+    index3_t  points;
+    int       components;
+    long      halo;
+    order_t   order   = order_t::together;
+    storage_t storage = storage_t::real;
 
     // An axis with one point has no halo and stride 0: its neighbours are the
     // point itself.

@@ -54,19 +54,9 @@ opencl_device_t::opencl_device_t(const hpc_t& hpc) : settings(hpc), device(find_
 
 // ---- OpenCL memory
 
-cl::Buffer opencl_memory_t::allocate(size_t count)
+cl::Buffer opencl_memory_t::allocate(size_t bytes)
 {
-    return cl::Buffer(on_.context, CL_MEM_READ_WRITE, count * sizeof(real_t));
-}
-
-void opencl_memory_t::upload(const std::vector<real_t>& from, cl::Buffer& to)
-{
-    on_.queue.enqueueWriteBuffer(to, CL_TRUE, 0, from.size() * sizeof(real_t), from.data());
-}
-
-void opencl_memory_t::download(const cl::Buffer& from, std::vector<real_t>& to)
-{
-    on_.queue.enqueueReadBuffer(from, CL_TRUE, 0, to.size() * sizeof(real_t), to.data());
+    return cl::Buffer(on_.context, CL_MEM_READ_WRITE, bytes);
 }
 
 }  // namespace ogk

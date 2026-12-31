@@ -23,15 +23,50 @@ static const std::string opencl_prelude = R"CL(
 #define JOIN(a, b)  JOIN_(a, b)
 typedef REAL          real_t;
 typedef JOIN(REAL, 3) real3;
+#define convert_real  JOIN(convert_, REAL)
 
-// A field seen from one grid point: component l at the x+1 neighbour is
-// data[stride.x + l*COMPONENT]. COMPONENT is defined with the constants: 1 if the
-// components of a point are together.
-typedef struct {
-    __global const real_t* data;
-    long3 stride;
-    real3 inv_dxyz;
-} stencil_t;
+// Fields that are not stored as real_t (storage.hpp). For each storage, such as i32:
+//   value_i32(q)        the value of the stored q
+//   change_i32(q, p)    the value of q - p. For integers the subtraction is exact if it is below 2, or 1 for ui32
+//   units_i32(x)        a change x as it is added: for integers the nearest one
+//   plus_i32(q, u)      q after a change of u units. Integers stop at the ends of the range
+// The integer `one` stands for 1. `bits` is the integer without the changed first bit of the unsigned ones.
+#define STORED_AS_INTEGER(name, type, one, bits) \
+    static inline real_t value_##name(type q) { return convert_real(bits)*(1/(real_t)one); } \
+    static inline real_t change_##name(type q, type p) { return convert_real(sub_sat(q, p))*(1/(real_t)one); } \
+    static inline type units_##name(real_t x) { return convert_##type##_sat_rte(x*(real_t)one); } \
+    static inline type plus_##name(type q, type u) { return add_sat(q, u); }
+
+STORED_AS_INTEGER(i16, short, 16384, q)
+STORED_AS_INTEGER(i32, int, 1073741824, q)
+STORED_AS_INTEGER(i64, long, 4611686018427387904L, q)
+STORED_AS_INTEGER(ui16, short, 32768, (ushort)(q ^ 0x8000))
+STORED_AS_INTEGER(ui32, int, 2147483648u, as_uint(q) ^ 0x80000000u)
+STORED_AS_INTEGER(ui64, long, 9223372036854775808UL, as_ulong(q) ^ 0x8000000000000000UL)
+
+// `change` is computed in the more exact one of real_t and the type.
+#define STORED_AS_FLOAT(name, type, change) \
+    static inline real_t value_##name(type q) { return convert_real(q); } \
+    static inline real_t change_##name(type q, type p) { return change; } \
+    static inline type units_##name(real_t x) { return convert_##type(x); } \
+    static inline type plus_##name(type q, type u) { return q + u; }
+
+STORED_AS_FLOAT(f32, float, convert_real(q) - convert_real(p))
+#ifdef cl_khr_fp64
+STORED_AS_FLOAT(f64, double, convert_real(q - p))
+#endif
+
+// f16 is stored as a short with the bits of a half, because not every device can compute with a half.
+static inline float float_of(short q) { return vload_half(0, (const half*)&q); }
+static inline real_t value_f16(short q) { return convert_real(float_of(q)); }
+static inline real_t change_f16(short q, short p) { return value_f16(q) - value_f16(p); }
+static inline float units_f16(real_t x) { return convert_float(x); }
+static inline short plus_f16(short q, float u)
+{
+    short sum;
+    vstore_half_rte(float_of(q) + u, 0, (half*)&sum);
+    return sum;
+}
 
 // The launcher makes z, which is contiguous in memory, the fastest index.
 static inline long3 this_point(void)
@@ -45,14 +80,32 @@ static inline long offset_of(long4 frame, long3 p)
     return frame.w + p.x*frame.x + p.y*frame.y + p.z*frame.z;
 }
 
-static inline stencil_t stencil_at(__global const real_t* field, long4 frame, long3 p, real3 inv_dxyz)
-{
-    stencil_t s;
-    s.data = field + offset_of(frame, p);
-    s.stride = frame.xyz;
-    s.inv_dxyz = inv_dxyz;
-    return s;
-}
+// A field seen from one grid point: component l at the x+1 neighbour is
+// data[stride.x + l*COMPONENT]. COMPONENT is defined with the constants: 1 if the
+// components of a point are together.
+#define STENCIL(name, type) \
+    typedef struct { \
+        __global const type* data; \
+        long3 stride; \
+        real3 inv_dxyz; \
+    } name##_t; \
+    static inline name##_t name##_at(__global const type* field, long4 frame, long3 p, real3 inv_dxyz) \
+    { \
+        name##_t s; \
+        s.data = field + offset_of(frame, p); \
+        s.stride = frame.xyz; \
+        s.inv_dxyz = inv_dxyz; \
+        return s; \
+    }
+
+STENCIL(stencil, real_t)
+STENCIL(short_stencil, short)
+STENCIL(int_stencil, int)
+STENCIL(long_stencil, long)
+STENCIL(float_stencil, float)
+#ifdef cl_khr_fp64
+STENCIL(double_stencil, double)
+#endif
 )CL";
 
 // ---- OpenCL compiler

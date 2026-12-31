@@ -19,7 +19,8 @@
 namespace ogk {
 
 // A text header describes the mesh. The numbers of each array follow in base64,
-// inside its own tag. They are saved as real_t, in the byte order of this
+// inside its own tag. They are saved as float if the field is stored so or in 16
+// bits as f16, else as double, so that nothing is lost of up to 32 bits. They are in the byte order of this
 // computer, x fastest. Base64 makes an uncompressed file a third larger, but
 // raw bytes in one part at the end, as in older files, cannot be read by
 // ParaView 5.11 of Ubuntu 24.04. Those older files can still be read here.
@@ -125,9 +126,10 @@ static std::string unpack(const std::string& file, size_t start, size_t size,
 
 static const std::string real_type = real_is_float ? "Float32" : "Float64";
 
+template<class Number>
 static std::string component_bytes(const ndarray_t& values, int component)
 {
-    std::vector<real_t> numbers;
+    std::vector<Number> numbers;
     numbers.reserve(product(values.layout.points));
     for_each_vti_point(values.layout.points,
                        [&](const index3_t& point) { numbers.push_back(values(point, component)); });
@@ -162,12 +164,17 @@ static void write_header(std::ostream& file, const std::optional<compression_t>&
 void save_vti(const std::filesystem::path& path, const std::string& name, const ndarray_t& values, const mesh_t& mesh,
               const progress_t& now, const std::optional<compression_t>& compression)
 {
+    const encoding_t& stored = encoding_of(values.layout.storage);
+    const bool as_float = !stored.is_integer() && stored.bytes <= sizeof(float);
     std::vector<std::string> arrays;
-    for (int l = 0; l < values.layout.components; ++l) arrays.push_back(pack(component_bytes(values, l), compression));
+    for (int l = 0; l < values.layout.components; ++l)
+        arrays.push_back(pack(as_float ? component_bytes<float>(values, l) : component_bytes<double>(values, l),
+                              compression));
     write_file(path, [&](std::ostream& file) {
         write_header(file, compression, mesh, now);
         for (size_t l = 0; l < arrays.size(); ++l)
-            file << "<DataArray type=\"" << real_type << "\" Name=\"" << name << "_" << l << "\" format=\"binary\">\n"
+            file << "<DataArray type=\"" << (as_float ? "Float32" : "Float64") << "\" Name=\"" << name << "_" << l
+                 << "\" format=\"binary\">\n"
                  << arrays[l] << "\n</DataArray>\n";
         file << "</PointData>\n</Piece>\n</ImageData>\n</VTKFile>\n";
     });
@@ -262,7 +269,7 @@ static void set_component(ndarray_t& values, int component, const std::string& b
     const std::vector<Number> numbers = from_bytes<Number>(bytes);
     size_t i = 0;
     for_each_vti_point(values.layout.points,
-                       [&](const index3_t& point) { values(point, component) = static_cast<real_t>(numbers[i++]); });
+                       [&](const index3_t& point) { values(point, component) = numbers[i++]; });
 }
 
 static loaded_t read_vti(const std::string& file, const layout_t& layout, const mesh_t& mesh)

@@ -13,7 +13,7 @@ TENSOR_t  WellHeight[phase, phase];     // pairwise double-well heights (symmetr
 TENSOR_t  BulkEnergy[phase];            // bulk free-energy density of each pure phase
 TENSOR_t  Mobility[phase, phase];       // phase-field mobility
 
-NDFIELD_t phi[phase](SUM_TO_ONE);       // phase fractions, they sum to 1
+NDFIELD_t<SUM_TO_ONE> phi[phase];       // phase fractions, they sum to 1
 
 # equations
 

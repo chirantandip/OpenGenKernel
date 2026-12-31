@@ -29,11 +29,22 @@ static statistics_t statistics(const ndarray_t& array, int component)
     return {sum.total() / product(array.layout.points), min, max};
 }
 
+// A field that is stored as integers stops at the ends of its range. For ui16, ui32 and ui64, 0 is one of them, but a
+// value like any other.
+static void require_inside(const std::string& name, const encoding_t& as, real_t min, real_t max)
+{
+    if (!as.is_integer()) return;
+    if (max < static_cast<real_t>(as.highest()) && (as.lowest() == 0 || min > static_cast<real_t>(as.lowest()))) return;
+    throw std::runtime_error(name + " is at an end of the range of " + as.name + "; try a smaller time step, or " +
+                             "scale " + name + " so that it stays inside");
+}
+
 static real_t print_component(const std::string& name, const ndarray_t& array, int component)
 {
     const auto [mean, min, max] = statistics(array, component);
     if (!std::isfinite(mean)) throw std::runtime_error(name + " is not finite; try a smaller time step");
     std::printf("  %s[%d] mean %.6f  min %.4f  max %.4f\n", name.c_str(), component, mean, min, max);
+    require_inside(name, encoding_of(array.layout.storage), min, max);
     return mean;
 }
 

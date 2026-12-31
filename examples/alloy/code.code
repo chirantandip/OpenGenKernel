@@ -22,8 +22,8 @@ SCALAR_t  Epsilon;                  // thickness of the surface, which is 2.47 *
 SCALAR_t  TimeStep;                 // the same as SOLVERLOOP_DT
 SCALAR_t  SmallGradient;            // keeps the normal finite where there is no surface
 
-NDFIELD_t phi;                      // 1 in the crystal, 0 in the melt
-NDFIELD_t U;                        // solute in the melt: 0 in equilibrium with a flat surface, below 0 the crystal grows
+NDFIELD_t<i32> phi;                 // 1 in the crystal, 0 in the melt; as integers, which keep slow changes
+NDFIELD_t<i32> U;                   // solute in the melt: 0 in equilibrium with a flat surface, below 0 the crystal grows
 NDFIELD_t rate;                     // rate of phi; declared, so stored: the solute needs it at neighbor points
 NDFIELD_t trapping;                 // anti-trapping current along GRAD(phi); stored for the same reason
 

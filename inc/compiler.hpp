@@ -28,7 +28,8 @@ concept is_compiler = requires(Compiler compiler, const std::string& source, con
 // ---- OpenCL compiler
 //
 // It places a prelude before the source (src/compiler.cpp), so kernels rely on
-// real_t, real3, stencil_t, this_point, offset_of and stencil_at.
+// real_t, real3, stencil_t, this_point, offset_of and stencil_at, and on int_stencil_t,
+// int_stencil_at and functions such as value_i32 for fields that are not stored as real_t.
 
 class opencl_compiler_t
 {

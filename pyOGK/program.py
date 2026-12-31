@@ -2,6 +2,8 @@
 import pathlib
 from string import Template
 
+from .storage import storage_of
+
 TEMPLATES = sorted((pathlib.Path(__file__).parent / "template").iterdir())
 
 
@@ -52,17 +54,22 @@ def comments(low):
     """Field -> what it is."""
     text = {"evolves": "evolves", "stores": "stored", "given": "given"}
     for role, field, *rate in roles(low):
-        yield field, text[role] + (", components sum to 1" if "SUM_TO_ONE" in low.p.properties[field] else "")
+        properties = low.p.properties[field]
+        yield field, (text[role] + (", components sum to 1" if "SUM_TO_ONE" in properties else "")
+                      + (f", as {storage.name}" if (storage := storage_of(properties)) else ""))
         yield from ((r, f"rate of {field}") for r in rate)
 
 
 def make(low, field):
-    sums, flips = "SUM_TO_ONE" in low.p.properties.get(field, ()), low.reflections().get(field)
+    properties, flips = low.p.properties.get(field, ()), low.reflections().get(field, ())
+    sums, storage = "SUM_TO_ONE" in properties, storage_of(properties)
     arguments = [f'"{field}"', str(low.components[field])]
-    if sums or flips:
+    if sums or flips or storage:
         arguments.append("true" if sums else "false")
-    if flips:
+    if flips or storage:
         arguments.append("{" + ", ".join(f'"{axes}"' for axes in flips) + "}")
+    if storage:
+        arguments.append(f"storage_t::{storage.name}")
     return f"{field}(make_field({', '.join(arguments)}))"
 
 

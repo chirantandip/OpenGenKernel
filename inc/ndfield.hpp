@@ -9,18 +9,18 @@
 
 namespace ogk {
 
-// ---- in host memory
+// ---- in host memory, always as values
 
 class ndarray_t
 {
 public:
     const layout_t      layout;
-    std::vector<real_t> values;        // every element, halo included
+    std::vector<double> values;        // every element, halo included
 
     explicit ndarray_t(const layout_t& l) : layout(l), values(l.size()), frame_(l.frame()) {}
 
-    real_t& operator()(const index3_t& point, int component) { return values[index(point, component)]; }
-    real_t  operator()(const index3_t& point, int component) const { return values[index(point, component)]; }
+    double& operator()(const index3_t& point, int component) { return values[index(point, component)]; }
+    double  operator()(const index3_t& point, int component) const { return values[index(point, component)]; }
 
 private:
     frame_t frame_;
@@ -33,7 +33,7 @@ private:
 
 real_t largest_magnitude(const ndarray_t& array);        // throws if a value is not finite
 
-// ---- in device memory
+// ---- in device memory, as layout.storage says. Only upload and download translate.
 
 // For each component the axes along which a reflection changes its sign, such as
 // {"x", "y", "z"} for a spatial vector. "-", or an empty list, stands for none.
@@ -53,7 +53,7 @@ public:
     ndfield_t(std::string n, const layout_t& l, bool sums_to_one, flips_t f, backend_t& b);
     ndfield_t(ndfield_t&&) = default;        // a copy would use the same buffer
 
-    void      upload(const ndarray_t& from) { backend.memory.upload(from.values, buffer_); }
+    void      upload(const ndarray_t& from);        // throws if the storage cannot stand for a value
     ndarray_t download() const;
 
     view_t view() const { return {&buffer_, layout.frame()}; }
@@ -64,9 +64,12 @@ public:
         return {&buffer_, layout.frame().moved_to(origin, component)};
     }
 
+    void make_room_for(const ndfield_t& other);        // so that they can exchange buffers; loses the values
+
     friend void swap_values(ndfield_t& a, ndfield_t& b);
 
 private:
+    size_t   bytes_;
     buffer_t buffer_;
 };
 
@@ -75,6 +78,9 @@ ndfield_t zeros_like(const ndfield_t& field);
 // ---- arithmetic, run on the device
 //
 //   value += dt * rate;
+//
+// Only a value can have another storage than real_t, not a rate. If the components of a value sum to 1 and are stored
+// as integers, these keep their sum exactly.
 
 struct scaled_field_t
 {
@@ -86,8 +92,8 @@ inline scaled_field_t operator*(real_t factor, const ndfield_t& field) { return 
 
 ndfield_t& operator+=(ndfield_t& y, const scaled_field_t& x);
 
-void set_to_sum(ndfield_t& y, const ndfield_t& x, const scaled_field_t& change);        // y = x + change
-void swap_values(ndfield_t& a, ndfield_t& b);        // two fields of the same layout exchange their buffers
+void set_to_sum(ndfield_t& y, const ndfield_t& x, const scaled_field_t& change);        // y = x + change; y is not x
+void swap_values(ndfield_t& a, ndfield_t& b);        // two fields with the same room exchange their buffers
 
 void fill(ndfield_t& field, real_t value);
 void copy(const ndfield_t& from, ndfield_t& to);

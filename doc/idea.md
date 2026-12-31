@@ -132,6 +132,11 @@ can wrap an existing part.
 
 **One number type.** The host, the device memory and the kernels all use
 `real_t`: `float` by default, or `double` with the other CMake preset.
+A field can also be stored in another number kind (`NDFIELD_t<i32>`). That is only another
+encoding of its values: `pyOGK/storage.py` puts two functions into the expressions that
+decode it, and the prelude of the kernels defines them. A `DDT<i32>` kernel computes the
+sums and products of fields in a kind: `pyOGK/arithmetic.py` writes each of them as a sum
+of terms with small functions, and gives back a `real_t`. So nothing after it changes.
 
 **Use what exists.** pystencils and sympy do the symbolic work and the common
 subexpressions, OpenCL compiles for the device, and ParaView reads the output.

@@ -12,40 +12,55 @@ namespace ogk {
 //
 // They use the names in the prelude (compiler.cpp). step is the memory distance between components.
 
-const std::string field_kernels_source = R"CL(
+// These exist once for each way to store a field, as axpy_real, axpy_i32 and axpy_ui32. A copy as real_t would not be
+// safe for an integer, because the device may change very small numbers to 0.
+static const std::string kernels_for_each_storage = R"CL(
 // y += a * x
-__kernel void axpy(__global real_t* restrict y, const long4 y_frame, const real_t a,
-                   __global const real_t* restrict x, const long4 x_frame, const int components, const int step)
+__kernel void KERNEL(axpy)(__global STORED* restrict y, const long4 y_frame, const real_t a,
+                           __global const real_t* restrict x, const long4 x_frame,
+                           const int components, const int step, const int zero_sum)
 {
     const long to = offset_of(y_frame, this_point()), from = offset_of(x_frame, this_point());
-    for (int l = 0; l < components; ++l) y[to + l*(long)step] += a*x[from + l*(long)step];
+    UNITS others = 0;
+    for (int l = 0; l < components; ++l) {
+        const UNITS change = CHANGE(a*x[from + l*(long)step]);
+        y[to + l*(long)step] = PLUS(y[to + l*(long)step], change);
+        others += change;
+    }
 }
 
 // y = x + a * z
-__kernel void sum(__global real_t* restrict y, const long4 y_frame, __global const real_t* restrict x,
-                  const long4 x_frame, const real_t a, __global const real_t* restrict z, const long4 z_frame,
-                  const int components, const int step)
+__kernel void KERNEL(sum)(__global STORED* restrict y, const long4 y_frame, __global const STORED* restrict x,
+                          const long4 x_frame, const real_t a, __global const real_t* restrict z, const long4 z_frame,
+                          const int components, const int step, const int zero_sum)
 {
     const long to = offset_of(y_frame, this_point()), from = offset_of(x_frame, this_point()),
-               change = offset_of(z_frame, this_point());
-    for (int l = 0; l < components; ++l) y[to + l*(long)step] = x[from + l*(long)step] + a*z[change + l*(long)step];
+               rate = offset_of(z_frame, this_point());
+    UNITS others = 0;
+    for (int l = 0; l < components; ++l) {
+        const UNITS change = CHANGE(a*z[rate + l*(long)step]);
+        y[to + l*(long)step] = PLUS(x[from + l*(long)step], change);
+        others += change;
+    }
 }
 
 // to = from; both may be parts of the same field
-__kernel void copy(__global const real_t* source, const long4 source_frame,
-                   __global real_t* target, const long4 target_frame, const int components, const int step)
+__kernel void KERNEL(copy)(__global const STORED* source, const long4 source_frame,
+                           __global STORED* target, const long4 target_frame, const int components, const int step)
 {
     const long from = offset_of(source_frame, this_point()), to = offset_of(target_frame, this_point());
     for (int l = 0; l < components; ++l) target[to + l*(long)step] = source[from + l*(long)step];
 }
 
 // the first component = -itself
-__kernel void negate(__global real_t* target, const long4 target_frame)
+__kernel void KERNEL(negate)(__global STORED* target, const long4 target_frame)
 {
     const long at = offset_of(target_frame, this_point());
-    target[at] = -target[at];
+    target[at] = NEGATIVE(target[at]);
 }
+)CL";
 
+static const std::string kernels_for_real = R"CL(
 // every component = value
 __kernel void fill(__global real_t* target, const long4 target_frame, const real_t value,
                    const int components, const int step)
@@ -54,6 +69,38 @@ __kernel void fill(__global real_t* target, const long4 target_frame, const real
     for (int l = 0; l < components; ++l) target[to + l*(long)step] = value;
 }
 )CL";
+
+struct words_t
+{
+    std::string stored, units;                   // types: of a value, and of a change of it
+    std::string change, plus = {}, negative = "(-(x))";        // plus: that of the prelude if it is empty
+};
+
+static std::string kernels_for(const std::string& storage, const words_t& words)
+{
+    return "\n#define KERNEL(name)     name##_" + storage + "\n#define STORED           " + words.stored +
+           "\n#define UNITS            " + words.units + "\n#define CHANGE(x)        " + words.change +
+           "\n#define PLUS(x, change)  " + (words.plus.empty() ? "plus_" + storage + "(x, change)" : words.plus) +
+           "\n#define NEGATIVE(x)      " + words.negative + "\n" + kernels_for_each_storage +
+           "#undef KERNEL\n#undef STORED\n#undef UNITS\n#undef CHANGE\n#undef PLUS\n#undef NEGATIVE\n";
+}
+
+// With zero_sum, the changes of the components add up to 0: the last one takes what rounding would add.
+static std::string kernels_for_integers(const std::string& storage, const std::string& type)
+{
+    const std::string change = "(zero_sum && l == components - 1 ? (" + type + ")-others : units_" + storage + "(x))";
+    return kernels_for(storage, {.stored = type, .units = type, .change = change});
+}
+
+const std::string field_kernels_source =
+    kernels_for("real", {.stored = "real_t", .units = "real_t", .change = "(x)", .plus = "((x) + (change))"}) +
+    kernels_for_integers("i16", "short") + kernels_for_integers("ui16", "short") + kernels_for_integers("i32", "int") +
+    kernels_for_integers("ui32", "int") + kernels_for_integers("i64", "long") + kernels_for_integers("ui64", "long") +
+    kernels_for("f16", {.stored = "short", .units = "float", .change = "units_f16(x)",
+                        .negative = "((x) ^ SHRT_MIN)"}) +
+    kernels_for("f32", {.stored = "float", .units = "float", .change = "units_f32(x)"}) + "\n#ifdef cl_khr_fp64" +
+    kernels_for("f64", {.stored = "double", .units = "double", .change = "units_f64(x)"}) + "#endif\n" +
+    kernels_for_real;
 
 // ---- from a .code file
 
